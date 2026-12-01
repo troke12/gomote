@@ -69,6 +69,7 @@ func (m *SessionManager) Spawn(cwd, profile string) (*Session, error) {
 	s.cancel = func() { _ = pt.Close() }
 	m.sessions[s.ID] = s
 	m.order = append(m.order, s.ID)
+	m.persist()
 
 	// Output pump: PTY → subscriber channels.
 	go func() {
@@ -91,6 +92,7 @@ func (m *SessionManager) Spawn(cwd, profile string) (*Session, error) {
 		if cur, ok := m.sessions[s.ID]; ok {
 			cur.Status = "exited"
 		}
+		m.persist()
 		m.mu.Unlock()
 	}()
 
@@ -121,6 +123,9 @@ func (m *SessionManager) Write(id string, data []byte) error {
 	s, ok := m.sessions[id]
 	if !ok {
 		return errNoSession
+	}
+	if s.pty == nil {
+		return errNotAttached // restored session whose PTY was lost
 	}
 	_, err := s.pty.Write(data)
 	return err
@@ -155,6 +160,7 @@ func (m *SessionManager) Kill(id string) error {
 		}
 	}
 	m.order = newOrder
+	m.persist()
 	return nil
 }
 
@@ -178,6 +184,14 @@ var errNoSession = errNotFound{}
 type errNotFound struct{}
 
 func (errNotFound) Error() string { return "session not found" }
+
+// errNotAttached — session exists but its PTY was lost (e.g. after an
+// agent restart that didn't persist the master fd).
+var errNotAttached = errorString("session not attached to a PTY")
+
+type errorString string
+
+func (e errorString) Error() string { return string(e) }
 
 func newID() string {
 	b := make([]byte, 8)

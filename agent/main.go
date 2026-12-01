@@ -21,6 +21,7 @@ var manager *SessionManager
 func main() {
 	cfg := loadConfig()
 	manager = NewSessionManager(cfg.ClaudeBin)
+	manager.restore() // re-adopt sessions that survived an agent restart (T9)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/info", handleInfo)
