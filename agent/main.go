@@ -16,24 +16,7 @@ import (
 
 const version = "0.1.0"
 
-type Config struct {
-	Port        int    `json:"port"`
-	BearerToken string `json:"bearer_token"`
-	DeviceName  string `json:"device_name"`
-	ClaudeBin   string `json:"claude_bin"`
-}
-
 var manager *SessionManager
-
-func loadConfig() Config {
-	c := Config{Port: 8090, ClaudeBin: "claude"}
-	c.DeviceName, _ = os.Hostname()
-	c.BearerToken = os.Getenv("GOMOTE_TOKEN")
-	if c.BearerToken == "" {
-		log.Fatal("GOMOTE_TOKEN env var is required")
-	}
-	return c
-}
 
 func main() {
 	cfg := loadConfig()

@@ -1,0 +1,15 @@
+[Unit]
+Description=GoMote agent — Claude Code session bridge
+Documentation=https://github.com/troke12/gomote
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/gomote-agent
+Restart=on-failure
+RestartSec=3
+# Run as your normal user; the agent needs no privileges.
+# EnvironmentFile=%h/.config/gomote/env
+
+[Install]
+WantedBy=default.target
