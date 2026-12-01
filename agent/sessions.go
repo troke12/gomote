@@ -147,6 +147,14 @@ func (m *SessionManager) Kill(id string) error {
 		s.cancel()
 	}
 	delete(m.sessions, id)
+	// Drop the id from `order` too, so List() never returns stale entries.
+	newOrder := make([]string, 0, len(m.order))
+	for _, o := range m.order {
+		if o != id {
+			newOrder = append(newOrder, o)
+		}
+	}
+	m.order = newOrder
 	return nil
 }
 
