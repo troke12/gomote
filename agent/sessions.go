@@ -7,50 +7,40 @@ import (
 	"sync"
 )
 
-// ClaudeOptions — opsi spawn binary claude.
-type ClaudeOptions struct {
-	Binary       string // path / nama binary "claude"
-	Args         []string
-	Env          []string // PATH, ANTHROPIC_API_KEY, dst.
-	DefaultCwd   string
-}
-
-// Session — satu proses Claude Code yang jalan dalam PTY.
+// Session — one running Claude Code process inside a PTY.
 type Session struct {
 	ID      string `json:"id"`
 	Cwd     string `json:"cwd"`
-	Profile string `json:"profile"` // nama profile claude (identitas account)
+	Profile string `json:"profile"` // claude profile / account identity
 	Status  string `json:"status"`  // running | exited
 
-	pty    *os.File
-	subs   []chan []byte // subscriber output (fase 1)
+	proc   *os.Process // filled by T2 (real PTY spawn)
+	subs   []chan []byte
 	cancel func()
 }
 
-// SessionManager — registry & lifecycle semua session di machine ini.
+// SessionManager owns every session on this machine.
 type SessionManager struct {
 	mu       sync.RWMutex
 	sessions map[string]*Session
 	order    []string
-	opts     ClaudeOptions
+	claudeBin string
 	done     chan struct{}
 }
 
-func NewSessionManager(opts ClaudeOptions) *SessionManager {
+func NewSessionManager(claudeBin string) *SessionManager {
 	return &SessionManager{
-		sessions: map[string]*Session{},
-		opts:     opts,
-		done:     make(chan struct{}),
+		sessions:  map[string]*Session{},
+		claudeBin: claudeBin,
+		done:      make(chan struct{}),
 	}
 }
 
-// Spawn memulai proses `claude` dalam PTY baru dan mendaftarnya.
-// TODO (fase 1): pty.Start(exec.Command(...)), goroutine copy
-// output PTY → subscriber channels.
+// Spawn registers a new session. T2 replaces this stub with a real
+// pty.Start of the claude binary.
 func (m *SessionManager) Spawn(cwd, profile string) (*Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-
 	s := &Session{
 		ID:      newID(),
 		Cwd:     cwd,
@@ -62,7 +52,6 @@ func (m *SessionManager) Spawn(cwd, profile string) (*Session, error) {
 	return s, nil
 }
 
-// List mengembalikan session aktif.
 func (m *SessionManager) List() []*Session {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -73,7 +62,6 @@ func (m *SessionManager) List() []*Session {
 	return out
 }
 
-// Kill menghentikan session & melepas resource.
 func (m *SessionManager) Kill(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -88,7 +76,7 @@ func (m *SessionManager) Kill(id string) error {
 	return nil
 }
 
-// Subscribe mendaftarkan WebSocket client ke stream output session.
+// Subscribe registers a WebSocket client on the session's output stream.
 func (m *SessionManager) Subscribe(id string) (chan []byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -101,14 +89,13 @@ func (m *SessionManager) Subscribe(id string) (chan []byte, error) {
 	return ch, nil
 }
 
-// Done — channel global (agent shutdown).
 func (m *SessionManager) Done() <-chan struct{} { return m.done }
 
-var errNoSession = errNoSessionValue{}
+var errNoSession = errNotFound{}
 
-type errNoSessionValue struct{}
+type errNotFound struct{}
 
-func (errNoSessionValue) Error() string { return "session not found" }
+func (errNotFound) Error() string { return "session not found" }
 
 func newID() string {
 	b := make([]byte, 8)
@@ -116,4 +103,4 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
-var _ = os.Stdout // pastikan import os terpakai
+var _ = os.Stdout
