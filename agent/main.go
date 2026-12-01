@@ -1,7 +1,7 @@
-// Package main — GoMote agent.
+// GoMote agent — HTTP/WebSocket server exposing local Claude Code
+// sessions to the Android app over the tailnet.
 //
-// Satu binary per machine. Menjalankan HTTP server yang mengekspos session
-// Claude Code (tiap session = satu PTY) ke Android app lewat tailnet.
+// T1: HTTP server + bearer-auth middleware + /api/info.
 package main
 
 import (
@@ -11,43 +11,40 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"os/user"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
 
-const (
-	defaultPort  = 8090
-	protocolVer  = "0.1"
-	maxFrameSize = 64 * 1024
-)
+const version = "0.1.0"
 
 type Config struct {
 	Port        int    `json:"port"`
-	BearerToken string `json:"bearer_token"` // 32 byte acak, hex/base64
-	ClaudeBin   string `json:"claude_bin"` // default: "claude" di PATH
+	BearerToken string `json:"bearer_token"`
 	DeviceName  string `json:"device_name"`
+	ClaudeBin   string `json:"claude_bin"`
 }
 
 var (
-	manager *SessionManager
+	manager  *SessionManager
 	upgrader = websocket.Upgrader{
-		// Origin check bisa dikencangin nanti; auth utama = bearer token.
 		CheckOrigin: func(r *http.Request) bool { return true },
 	}
 )
 
-func main() {
-	usr, _ := user.Current()
-	cfg := Config{
-		Port:        defaultPort,
-		BearerToken: os.Getenv("GOMOTE_TOKEN"), // TODO: baca dari ~/.config/gomote/config.json
-		ClaudeBin:   "claude",
-		DeviceName:  hostname(),
+func loadConfig() Config {
+	c := Config{Port: 8090, ClaudeBin: "claude"}
+	c.DeviceName, _ = os.Hostname()
+	c.BearerToken = os.Getenv("GOMOTE_TOKEN")
+	if c.BearerToken == "" {
+		log.Fatal("GOMOTE_TOKEN env var is required")
 	}
-	_ = usr
+	return c
+}
 
-	manager = NewSessionManager(ClaudeOptions{Binary: cfg.ClaudeBin})
+func main() {
+	cfg := loadConfig()
+	manager = NewSessionManager(cfg.ClaudeBin)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/info", handleInfo)
@@ -56,27 +53,24 @@ func main() {
 	mux.HandleFunc("DELETE /api/sessions/{id}", handleDeleteSession)
 	mux.HandleFunc("GET /ws/sessions/{id}", handleWebSocket)
 
-	// Auth middleware: bearer token wajib di semua endpoint.
-	authed := requireBearer(cfg.BearerToken, mux)
+	handler := bearerAuth(cfg.BearerToken, mux)
 
 	addr := fmt.Sprintf("0.0.0.0:%d", cfg.Port)
-	log.Printf("gomote agent %s listening on %s (device=%s)", protocolVer, addr, cfg.DeviceName)
-	if err := http.ListenAndServe(addr, authed); err != nil {
+	srv := &http.Server{Addr: addr, Handler: handler}
+	log.Printf("gomote agent v%s listening on %s (device=%s)", version, addr, cfg.DeviceName)
+	if err := srv.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func hostname() string {
-	h, _ := os.Hostname()
-	return h
-}
-
-// requireBearer memvalidasi header Authorization: Bearer <token>.
-func requireBearer(token string, next http.Handler) http.Handler {
+// bearerAuth rejects requests without a matching bearer token.
+// Comparison is constant-time.
+func bearerAuth(token string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got := r.Header.Get("Authorization")
 		want := "Bearer " + token
 		if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -84,21 +78,28 @@ func requireBearer(token string, next http.Handler) http.Handler {
 	})
 }
 
-// GET /api/info — identitas device, dipakai app buat discovery.
+type infoResponse struct {
+	DeviceName string `json:"device_name"`
+	Hostname   string `json:"hostname"`
+	Version    string `json:"version"`
+	ServerTime string `json:"server_time"`
+}
+
+// handleInfo — device identity, used by the app to register the device.
 func handleInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{
-		"device_name": hostname(),
-		"version":     protocolVer,
-		"agent":       "gomote",
+	hostname, _ := os.Hostname()
+	writeJSON(w, infoResponse{
+		DeviceName: hostname,
+		Hostname:   hostname,
+		Version:    version,
+		ServerTime: time.Now().UTC().Format(time.RFC3339),
 	})
 }
 
-// GET /api/sessions — daftar session aktif.
 func handleListSessions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, manager.List())
 }
 
-// POST /api/sessions — spawn session Claude Code baru {cwd, profile}.
 func handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Cwd     string `json:"cwd"`
@@ -117,32 +118,27 @@ func handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, sess)
 }
 
-// DELETE /api/sessions/{id}
 func handleDeleteSession(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if err := manager.Kill(id); err != nil {
+	if err := manager.Kill(r.PathValue("id")); err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// GET /ws/sessions/{id} — upgrade ke WebSocket, lalu bridge
-// output PTY → client dan client → PTY.
+// handleWebSocket — minimal upgrade stub; full fan-out lands in T3.
 func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer conn.Close()
-
-	id := r.PathValue("id")
-	// TODO: hubungkan conn ke stream output session id, dan tulis
-	// frame input ke PTY session tersebut.
-	//   - output: manager.Subscribe(id) → io.Reader → conn.WriteMessage
-	//   - input:  conn.ReadMessage → manager.Write(id, msg)
-	_ = id
-	<-manager.Done()
+	// Keep the connection open until the client disconnects.
+	for {
+		if _, _, err := conn.ReadMessage(); err != nil {
+			return
+		}
+	}
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
