@@ -1,16 +1,17 @@
-# GoMote — Design Doc
+# GoMote — Design Document
 
-**Goal:** Satu app Android untuk mengelola semua session Claude Code yang tersebar di
-beberapa machine (laptop + desktop) yang saling terhubung via **Tailscale** — tanpa
-pindah-pindah fisik, tanpa Claude mobile app.
+**Goal:** A single Android app to manage every Claude Code session spread
+across multiple machines (laptop + desktop) connected via **Tailscale** —
+without physically switching machines, and without the Claude mobile app.
 
-## 1. Masalah
+## 1. Problem
 
-- Claude Code jalan di terminal di 2+ mesin (account berbeda per mesin).
-- Sekarang harus SSH / pindah fisik buat switch account & session.
-- Butuh live access (bukan cuma list), plus security layer.
+- Claude Code runs in a terminal on 2+ machines (a different account per
+  machine).
+- Today you must SSH or walk over to switch accounts and sessions.
+- We need live access (not just a list), plus a security layer.
 
-## 2. Arsitektur
+## 2. Architecture
 
 ```
         ┌──────────────┐   WireGuard (tailnet)   ┌─────────────────────────┐
@@ -23,47 +24,49 @@ pindah-pindah fisik, tanpa Claude mobile app.
                                               └────────────────────────┘
 ```
 
-1. **Agent (Go)** — satu binary per machine, me-*spawn* & me-*own* PTY tempat
-   `claude` jalan. Streaming output via WebSocket, terima input.
-2. **Android app (Kotlin/Compose)** — discover agent, list session, live
-   terminal view.
-3. **Security** — bearer token per agent + Tailscale ACL. Traffic tidak pernah
-   keluar tailnet.
+1. **Agent (Go)** — one binary per machine. It *spawns* and *owns* the PTY
+   that runs `claude`. Streams output over WebSocket, accepts input.
+2. **Android app (Kotlin/Compose)** — discovers agents, lists sessions,
+   renders a live terminal view.
+3. **Security** — per-agent bearer token + Tailscale ACL. Traffic never
+   leaves the tailnet.
 
-## 3. Keputusan desain
+## 3. Design decisions
 
-### 3.1 Agent yang own PTY (bukan capture terminal existing)
+### 3.1 The agent owns the PTY (not capturing existing terminals)
 
-Session lama di plain terminal window sulit di-capture dengan reliable.
-Agent me-launch `claude` dalam PTY yang dia own:
+Capturing output from pre-existing plain terminal windows is unreliable.
+Instead the agent launches `claude` inside a PTY it owns:
 
-- Output streaming real-time (bukan polling `tmux capture-pane`)
-- Input injection langsung (bukan `tmux send-keys` yang race-prone)
-- WebSocket putus → proses tetap jalan, reconnect → replay scrollback
+- Real-time output streaming (not `tmux capture-pane` polling)
+- Direct input injection (not race-prone `tmux send-keys`)
+- WebSocket drops don't kill the process; reconnect replays scrollback
 
-Konsekuensi: session yang sudah jalan perlu di-restart lewat agent sekali.
+Consequence: already-running sessions must be restarted once through
+the agent.
 
 ### 3.2 Transport: WebSocket + bearer token
 
-- `GET /api/info` → `{device_name, hostname, version, tailscale_ip}`
-- `GET /api/sessions` → list session + status
-- `POST /api/sessions` → spawn session baru `{cwd, profile}`
-- `DELETE /api/sessions/{id}` → kill session
-- `GET /ws/sessions/{id}` → WebSocket: output stream + input (bearer di
+- `GET /api/info` → `{device_name, hostname, version, server_time}`
+- `GET /api/sessions` → session list with status
+- `POST /api/sessions` → spawn a new session `{cwd, profile}`
+- `DELETE /api/sessions/{id}` → kill a session
+- `GET /ws/sessions/{id}` → WebSocket: output stream + input (bearer at
   handshake)
 
 ### 3.3 Discovery
 
-Fase 1: **statis** (MagicDNS name / tailscale IP disimpan di app).
-Fase 4: broadcast/mDNS auto-discover.
+Phase 1: **static** (MagicDNS name / Tailscale IP stored in the app).
+Phase 4: broadcast/mDNS auto-discovery.
 
-## 4. Struktur repo
+## 4. Repository layout
 
 ```
 gomote/
-  DESIGN.md            — dokumen ini
+  DESIGN.md            — this document
   README.md            — quickstart
-  agent/               — Go agent (satu binary per machine)
+  ROADMAP.md           — task breakdown (T1–T12)
+  agent/               — Go agent (one binary per machine)
     go.mod
     main.go            — HTTP router, auth middleware, endpoints
     sessions.go        — PTY session manager
@@ -83,26 +86,26 @@ gomote/
 
 ## 5. Security
 
-| Layer | Mekanisme |
+| Layer | Mechanism |
 |---|---|
-| Jaringan | Traffic tetap dalam tailnet (WireGuard) |
-| ACL | Tailscale ACL: hanya device milik lo yang boleh akses port agent |
-| Aplikasi | Bearer token acak 32 byte per agent |
-| App-side | Token di EncryptedSharedPreferences |
-| Opsional | mTLS, IPnPin |
+| Network | Traffic stays inside the tailnet (WireGuard) |
+| ACL | Tailscale ACL: only your own devices may reach the agent port |
+| Application | Random 32-byte bearer token per agent |
+| App-side | Token stored in EncryptedSharedPreferences |
+| Optional | mTLS, IPnPin |
 
 ## 6. Roadmap
 
-| Fase | Isi |
+| Phase | Contents |
 |---|---|
-| **0 (sekarang)** | Design doc + skeleton |
-| 1 | Agent Go penuh: spawn PTY, streaming, auth |
-| 2 | Android app: list device/session, terminal view |
-| 3 | Multi-session per device, persistence agent restart |
-| 4 | Auto-discovery (mDNS), push notif "Claude selesai jawab" |
-| 5 | (Opsional) full VT100 emulation |
+| **0 (done)** | Design doc + skeleton |
+| 1 (in progress) | Full Go agent: PTY spawn, streaming, auth |
+| 2 | Android app: device/session list, terminal view |
+| 3 | Multi-session per device, persistence across restarts |
+| 4 | Auto-discovery (mDNS), push notification on "Claude finished" |
+| 5 | (Optional) full VT100 emulation |
 
 ## 7. Open questions
 
-- MagicDNS atau IP statis per host? → statis dulu, gampang.
-- Solo user → bearer token cukup, tidak perlu OAuth.
+- MagicDNS or static IP per host? → static first, simpler.
+- Single user → bearer token is enough, no OAuth needed.

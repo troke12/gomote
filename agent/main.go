@@ -12,8 +12,6 @@ import (
 	"net/http"
 	"os"
 	"time"
-
-	"github.com/gorilla/websocket"
 )
 
 const version = "0.1.0"
@@ -25,12 +23,7 @@ type Config struct {
 	ClaudeBin   string `json:"claude_bin"`
 }
 
-var (
-	manager  *SessionManager
-	upgrader = websocket.Upgrader{
-		CheckOrigin: func(r *http.Request) bool { return true },
-	}
-)
+var manager *SessionManager
 
 func loadConfig() Config {
 	c := Config{Port: 8090, ClaudeBin: "claude"}
@@ -124,21 +117,6 @@ func handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// handleWebSocket — minimal upgrade stub; full fan-out lands in T3.
-func handleWebSocket(w http.ResponseWriter, r *http.Request) {
-	conn, err := upgrader.Upgrade(w, r, nil)
-	if err != nil {
-		return
-	}
-	defer conn.Close()
-	// Keep the connection open until the client disconnects.
-	for {
-		if _, _, err := conn.ReadMessage(); err != nil {
-			return
-		}
-	}
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

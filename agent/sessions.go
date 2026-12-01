@@ -40,7 +40,8 @@ func NewSessionManager(claudeBin string) *SessionManager {
 	}
 }
 
-// Spawn starts `claude` inside a fresh PTY and registers it.
+// Spawn starts `claude` inside a fresh PTY and registers the session.
+// A goroutine pumps PTY output to all subscribers (fan-out).
 func (m *SessionManager) Spawn(cwd, profile string) (*Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -65,10 +66,25 @@ func (m *SessionManager) Spawn(cwd, profile string) (*Session, error) {
 		Pid:     cmd.Process.Pid,
 		pty:     pt,
 	}
+	s.cancel = func() { _ = pt.Close() }
 	m.sessions[s.ID] = s
 	m.order = append(m.order, s.ID)
 
-	// Watch for process exit; flip status so the app can show it.
+	// Output pump: PTY → subscriber channels.
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := s.pty.Read(buf)
+			if n > 0 {
+				m.broadcast(s.ID, buf[:n])
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	// Exit watcher: flip status when the process ends.
 	go func() {
 		_ = cmd.Wait()
 		m.mu.Lock()
@@ -79,6 +95,35 @@ func (m *SessionManager) Spawn(cwd, profile string) (*Session, error) {
 	}()
 
 	return s, nil
+}
+
+// broadcast copies output bytes to every subscriber of the session.
+// Slow subscribers drop frames rather than blocking the PTY reader.
+func (m *SessionManager) broadcast(id string, data []byte) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.sessions[id]
+	if !ok {
+		return
+	}
+	for _, ch := range s.subs {
+		select {
+		case ch <- data:
+		default:
+		}
+	}
+}
+
+// Write injects input into the session's PTY.
+func (m *SessionManager) Write(id string, data []byte) error {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	s, ok := m.sessions[id]
+	if !ok {
+		return errNoSession
+	}
+	_, err := s.pty.Write(data)
+	return err
 }
 
 func (m *SessionManager) List() []*Session {
