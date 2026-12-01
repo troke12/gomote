@@ -1,38 +1,65 @@
 package dev.ocy.gomote.discovery
 
 import android.content.Context
-import org.jmdns.JmDNS
-import org.jmdns.ServiceEvent
-import org.jmdns.ServiceListener
-import java.net.InetAddress
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 
 /**
- * Browses `_gomote._tcp.local` so the app learns about agents without
- * hardcoded hosts (T10). Falls back to the static DeviceRegistry list
- * when mDNS is unavailable (e.g. subnet routing issues on the phone).
+ * Discovers agents advertising `_gomote._tcp` using the platform
+ * NsdManager (no third-party dependency, works with Android's multicast
+ * handling). Discovery is best-effort: if the network blocks mDNS the
+ * user can still add a device manually by MagicDNS name or tailnet IP.
  */
 class DiscoveryClient(private val context: Context) {
 
-    private var jmdns: JmDNS? = null
+    private val nsd = context.getSystemService(Context.NSD_SERVICE) as NsdManager
+    private var listener: NsdManager.DiscoveryListener? = null
 
-    fun start(onFound: (name: String, host: String) -> Unit) {
-        val listener = object : ServiceListener {
-            override fun serviceAdded(event: ServiceEvent) = onFound(event.info?.name ?: event.name, "")
-            override fun serviceRemoved(event: ServiceEvent) = Unit
-            override fun serviceResolved(event: ServiceEvent) {
-                val host = event.info?.inetAddress?.hostAddress ?: event.info?.server ?: ""
-                onFound(event.info?.name ?: event.name, host)
+    fun scan(
+        onFound: (name: String, host: String, port: Int) -> Unit,
+        onFinished: () -> Unit,
+    ) {
+        stop()
+        val dl = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(serviceType: String) = Unit
+
+            override fun onServiceFound(service: NsdServiceInfo) {
+                nsd.resolveService(service, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = Unit
+
+                    override fun onServiceResolved(info: NsdServiceInfo) {
+                        val host = info.host?.hostAddress ?: return
+                        onFound(info.serviceName, host, info.port)
+                    }
+                })
+            }
+
+            override fun onServiceLost(service: NsdServiceInfo) = Unit
+
+            override fun onDiscoveryStopped(serviceType: String) = onFinished()
+
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                stop()
+                onFinished()
+            }
+
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
+                stop()
+                onFinished()
             }
         }
+        listener = dl
         runCatching {
-            jmdns = JmDNS.create(InetAddress.getLocalHost()).apply {
-                addServiceListener("gomote", listener)
-            }
+            nsd.discoverServices("_gomote._tcp", NsdManager.PROTOCOL_DNS_SD, dl)
+        }.onFailure {
+            listener = null
+            onFinished()
         }
     }
 
     fun stop() {
-        runCatching { jmdns?.close() }
-        jmdns = null
+        val dl = listener ?: return
+        listener = null
+        runCatching { nsd.stopServiceDiscovery(dl) }
     }
 }

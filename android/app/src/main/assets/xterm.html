@@ -1,0 +1,69 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link rel="stylesheet" href="xterm.css">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #term { position: absolute; inset: 0; }
+</style>
+</head>
+<body>
+<div id="term"></div>
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+<script>
+(function () {
+  var p = new URLSearchParams(location.search);
+  var host = p.get('host') || location.hostname;
+  var port = p.get('port') || '8090';
+  var session = p.get('session') || '';
+  var ticket = p.get('ticket') || '';
+
+  var term = new Terminal({
+    cursorBlink: true,
+    convertEol: false,
+    fontFamily: 'monospace',
+    fontSize: 13,
+    scrollback: 5000,
+    theme: { background: '#000000' }
+  });
+  var fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(document.getElementById('term'));
+  fit.fit();
+
+  var url = 'ws://' + host + ':' + port + '/ws/sessions/' + encodeURIComponent(session) +
+            '?ticket=' + encodeURIComponent(ticket);
+  var ws = new WebSocket(url);
+
+  function sendResize() {
+    if (ws.readyState === 1) ws.send('GOMOTE_RESIZE ' + term.cols + ':' + term.rows);
+  }
+
+  ws.onopen = function () { fit.fit(); sendResize(); term.focus(); };
+  ws.onmessage = function (ev) {
+    var d = String(ev.data);
+    if (d === 'GOMOTE_RESET') { term.reset(); return; }
+    if (d === 'GOMOTE_IDLE') {
+      if (window.GoMote && window.GoMote.onIdle) window.GoMote.onIdle();
+      return;
+    }
+    if (d.indexOf('GOMOTE_') === 0) { return; }
+    term.write(d);
+  };
+  ws.onclose = function () {
+    term.write('\r\n\x1b[31m[disconnected — reopen the session to reconnect]\x1b[0m');
+  };
+
+  term.onData(function (d) { if (ws.readyState === 1) ws.send(d); });
+  term.onResize(function (e) {
+    if (ws.readyState === 1) ws.send('GOMOTE_RESIZE ' + e.cols + ':' + e.rows);
+  });
+  window.addEventListener('resize', function () { fit.fit(); });
+  setTimeout(function () { term.focus(); }, 400);
+})();
+</script>
+</body>
+</html>

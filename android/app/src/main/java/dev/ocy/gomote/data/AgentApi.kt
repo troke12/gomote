@@ -1,45 +1,101 @@
 package dev.ocy.gomote.data
 
+import dev.ocy.gomote.model.AgentInfo
+import dev.ocy.gomote.model.ClaudeSession
+import dev.ocy.gomote.model.Project
 import dev.ocy.gomote.model.SessionInfo
+import dev.ocy.gomote.model.WsTicket
 import kotlinx.serialization.json.Json
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 /**
- * REST client for a single GoMote agent.
- * Base URL: http://<magicdns-host>:8090
+ * Blocking REST client for one GoMote agent.
+ * Call from Dispatchers.IO (see ui layer).
  */
 class AgentApi(private val device: Device, private val bearerToken: String) {
-    private val http = OkHttpClient()
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
     private val json = Json { ignoreUnknownKeys = true }
 
-    private fun get(path: String): String {
-        val request = Request.Builder()
-            .url("http://${device.host}:${device.port}$path")
-            .header("Authorization", "Bearer $bearerToken")
+    private fun url(path: String, query: Map<String, String> = emptyMap()) =
+        "http://${device.host}:${device.port}$path".toHttpUrl().newBuilder()
+            .apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }
             .build()
+
+    private fun newRequest(
+        path: String,
+        method: String = "GET",
+        body: RequestBody? = null,
+        query: Map<String, String> = emptyMap(),
+    ): Request = Request.Builder()
+        .url(url(path, query))
+        .header("Authorization", "Bearer $bearerToken")
+        .method(method, body)
+        .build()
+
+    private fun exec(request: Request): String =
         http.newCall(request).execute().use { resp ->
-            return resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            resp.body?.string().orEmpty()
         }
+
+    fun info(): AgentInfo = json.decodeFromString(exec(newRequest("/api/info")))
+
+    fun listSessions(): List<SessionInfo> =
+        json.decodeFromString(exec(newRequest("/api/sessions")))
+
+    fun projects(): List<Project> =
+        json.decodeFromString(exec(newRequest("/api/projects")))
+
+    fun projectSessions(projectPath: String): List<ClaudeSession> =
+        json.decodeFromString(
+            exec(newRequest("/api/projects/sessions", query = mapOf("path" to projectPath))),
+        )
+
+    /** Opens (or re-attaches) a saved Claude session; returns its PTY. */
+    fun resumeSession(claudeId: String, cwd: String): SessionInfo {
+        val payload = buildJsonObject {
+            put("claude_id", claudeId)
+            put("cwd", cwd)
+        }.toString().toRequestBody(JSON)
+        return json.decodeFromString(
+            exec(newRequest("/api/sessions/resume", "POST", payload)),
+        )
     }
 
-    /** GET /api/sessions */
-    fun listSessions(): List<SessionInfo> =
-        json.decodeFromString(get("/api/sessions"))
-
-    /** POST /api/sessions {cwd, profile} */
     fun createSession(cwd: String, profile: String): SessionInfo {
-        val body = """{"cwd":"$cwd","profile":"$profile"}"""
-            .toRequestBody("application/json".toMediaTypeOrNull())
-        val request = Request.Builder()
-            .url("http://${device.host}:${device.port}/api/sessions")
-            .header("Authorization", "Bearer $bearerToken")
-            .post(body)
-            .build()
-        http.newCall(request).execute().use { resp ->
-            return json.decodeFromString(resp.body?.string().orEmpty())
-        }
+        val payload = buildJsonObject {
+            put("cwd", cwd)
+            put("profile", profile)
+        }.toString().toRequestBody(JSON)
+        return json.decodeFromString(exec(newRequest("/api/sessions", "POST", payload)))
+    }
+
+    fun deleteSession(id: String) {
+        exec(newRequest("/api/sessions/$id", "DELETE"))
+    }
+
+    /** Single-use ticket for the WebView WebSocket handshake. */
+    fun wsTicket(): String {
+        val body = "".toRequestBody(JSON)
+        val raw = exec(newRequest("/api/ws-ticket", "POST", body))
+        return json.decodeFromString<WsTicket>(raw).ticket
+    }
+
+    companion object {
+        private val JSON = "application/json".toMediaType()
     }
 }

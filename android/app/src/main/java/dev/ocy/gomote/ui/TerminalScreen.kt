@@ -1,95 +1,108 @@
 package dev.ocy.gomote.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import android.annotation.SuppressLint
+import android.net.Uri
+import android.webkit.JavascriptInterface
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import dev.ocy.gomote.data.WsClient
+import androidx.compose.ui.viewinterop.AndroidView
+import dev.ocy.gomote.data.DeviceRepository
 import dev.ocy.gomote.notify.Notifier
-import dev.ocy.gomote.vt.VtRenderer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
- * Live terminal for one session: WebSocket output → colored text via
- * the T12 VT renderer, input bar → agent → PTY. Idle frames raise a
- * system notification (T11).
+ * Live TUI: xterm.js in a WebView, bridged to the agent's PTY over a
+ * WebSocket authenticated with a single-use ticket.
  */
+@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun TerminalScreen(deviceId: String, sessionId: String) {
     val context = LocalContext.current
-    val lines = remember { mutableStateListOf<String>() }
-    var input by remember { mutableStateOf("") }
-    val scroll = rememberScrollState()
-    val vt = remember { VtRenderer() }
+    var pageUrl by remember(deviceId, sessionId) { mutableStateOf<String?>(null) }
+    var error by remember(deviceId, sessionId) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) { Notifier.ensureChannel(context) }
+    LaunchedEffect(deviceId, sessionId) {
+        Notifier.ensureChannel(context)
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val repo = DeviceRepository(context)
+                val device = repo.find(deviceId) ?: error("device not found")
+                val ticket = DeviceRepository.api(context, deviceId).wsTicket()
+                buildString {
+                    append("file:///android_asset/xterm.html")
+                    append("?host=").append(Uri.encode(device.host))
+                    append("&port=").append(device.port)
+                    append("&session=").append(Uri.encode(sessionId))
+                    append("&ticket=").append(Uri.encode(ticket))
+                }
+            }
+        }.onSuccess { pageUrl = it }
+            .onFailure { error = it.message ?: "could not open the session" }
+    }
 
-    val client = remember(deviceId, sessionId) {
-        WsClient(
-            host = deviceId,
-            sessionId = sessionId,
-            onOutput = { raw -> lines.add(raw) },
-            onIdle = {
-                Notifier.notifyDone(
-                    context, "GoMote", "Claude finished responding",
+    Surface {
+        val url = pageUrl
+        if (url == null) {
+            Box(modifier = Modifier.fillMaxSize().padding(24.dp)) {
+                Text(
+                    error ?: "Connecting…",
+                    color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                 )
+            }
+            return@Surface
+        }
+
+        var webView by remember { mutableStateOf<WebView?>(null) }
+        DisposableEffect(Unit) {
+            onDispose {
+                webView?.destroy()
+                webView = null
+            }
+        }
+
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.allowFileAccess = true
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                    webViewClient = WebViewClient()
+                    addJavascriptInterface(
+                        TerminalBridge {
+                            Notifier.notifyDone(context, "GoMote", "Claude finished responding")
+                        },
+                        "GoMote",
+                    )
+                    loadUrl(url)
+                    webView = this
+                }
             },
         )
     }
+}
 
-    LaunchedEffect(Unit) { client.connect() }
-
-    Column(
-        modifier = Modifier.fillMaxSize().padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(scroll),
-        ) {
-            lines.forEach { raw ->
-                val spans = vt.render(raw)
-                Text(
-                    AnnotatedString().also { ann ->
-                        spans.forEach { s ->
-                            ann.append(s.text, SpanStyle(color = s.color))
-                        }
-                    },
-                    fontFamily = FontFamily.Monospace,
-                    color = Color.Unspecified,
-                )
-            }
-        }
-        OutlinedTextField(
-            value = input,
-            onValueChange = { input = it },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Button(onClick = {
-            client.sendInput(input)
-            lines.add("> $input")
-            input = ""
-        }) { Text("Send") }
-    }
+/** Exposed to xterm.html as `window.GoMote`. */
+private class TerminalBridge(private val onIdle: () -> Unit) {
+    @JavascriptInterface
+    fun onIdle() = onIdle()
 }
