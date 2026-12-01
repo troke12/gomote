@@ -6,9 +6,14 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"time"
 
 	"github.com/creack/pty"
 )
+
+// idleAfter — how long a session must stay silent before the agent
+// sends a GOMOTE_IDLE frame (T11 push-notification trigger).
+const idleAfter = 2 * time.Second
 
 // Session — one running Claude Code process inside a PTY.
 type Session struct {
@@ -21,6 +26,8 @@ type Session struct {
 	pty    *os.File
 	subs   []chan []byte
 	cancel func()
+
+	idleTimer *time.Timer
 }
 
 // SessionManager owns every session on this machine.
@@ -66,6 +73,16 @@ func (m *SessionManager) Spawn(cwd, profile string) (*Session, error) {
 		Pid:     cmd.Process.Pid,
 		pty:     pt,
 	}
+	s.idleTimer = time.AfterFunc(idleAfter, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		for _, ch := range s.subs {
+			select {
+			case ch <- []byte("GOMOTE_IDLE"):
+			default:
+			}
+		}
+	})
 	s.cancel = func() { _ = pt.Close() }
 	m.sessions[s.ID] = s
 	m.order = append(m.order, s.ID)
@@ -113,6 +130,9 @@ func (m *SessionManager) broadcast(id string, data []byte) {
 		case ch <- data:
 		default:
 		}
+	}
+	if s.idleTimer != nil {
+		s.idleTimer.Reset(idleAfter)
 	}
 }
 
