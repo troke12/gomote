@@ -16,6 +16,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import dev.ocy.gomote.ui.DeviceListScreen
+import dev.ocy.gomote.ui.InboxScreen
 import dev.ocy.gomote.ui.PairScreen
 import dev.ocy.gomote.ui.ProjectListScreen
 import dev.ocy.gomote.ui.SessionPickerScreen
@@ -59,8 +60,17 @@ class MainActivity : ComponentActivity() {
                 composable("devices") {
                     DeviceListScreen(
                         onOpenDevice = { nav.navigate("projects/$it") },
+                        onOpenInbox = { nav.navigate("inbox") },
                         onOpenSettings = { nav.navigate("settings") },
                         onPair = { nav.navigate("pair") },
+                    )
+                }
+                composable("inbox") {
+                    InboxScreen(
+                        onOpenSession = { deviceId, ptyId ->
+                            nav.navigate("terminal/$deviceId/$ptyId")
+                        },
+                        onBack = { nav.popBackStack() },
                     )
                 }
                 composable("projects/{deviceId}") { entry ->

@@ -2,6 +2,7 @@ package dev.ocy.gomote.data
 
 import dev.ocy.gomote.model.AgentInfo
 import dev.ocy.gomote.model.ClaudeSession
+import dev.ocy.gomote.model.InboxItem
 import dev.ocy.gomote.model.Project
 import dev.ocy.gomote.model.SessionInfo
 import dev.ocy.gomote.model.WsTicket
@@ -64,6 +65,10 @@ class AgentApi(private val device: Device, private val bearerToken: String) {
         json.decodeFromString(
             exec(newRequest("/api/projects/sessions", query = mapOf("path" to projectPath))),
         )
+
+    /** Live sessions of this agent, most urgent first. */
+    fun inbox(): List<InboxItem> =
+        json.decodeFromString(exec(newRequest("/api/inbox")))
 
     /** Opens (or re-attaches) a saved Claude session; returns its PTY. */
     fun resumeSession(claudeId: String, cwd: String): SessionInfo {

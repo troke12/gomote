@@ -5,8 +5,11 @@ import android.net.Uri
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,9 +26,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.ocy.gomote.data.DeviceRepository
+import dev.ocy.gomote.model.AgentEvent
 import dev.ocy.gomote.notify.ActiveSession
+import dev.ocy.gomote.notify.AgentEventBus
 import dev.ocy.gomote.notify.SessionService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 
 /**
@@ -40,10 +47,30 @@ fun TerminalScreen(deviceId: String, sessionId: String) {
     val context = LocalContext.current
     var pageUrl by remember(deviceId, sessionId) { mutableStateOf<String?>(null) }
     var error by remember(deviceId, sessionId) { mutableStateOf<String?>(null) }
+    var banner by remember(deviceId, sessionId) { mutableStateOf<AgentEvent?>(null) }
 
     DisposableEffect(deviceId, sessionId) {
         SessionService.active = ActiveSession(deviceId, sessionId)
         onDispose { SessionService.active = null }
+    }
+
+    // The service suppresses notifications for the session on screen.
+    // Instead, show the same event as a dismissible in-app banner.
+    LaunchedEffect(deviceId, sessionId) {
+        AgentEventBus.events.collect { event ->
+            if (event.ptyId == sessionId &&
+                event.kind in setOf("permission", "question", "finished")
+            ) {
+                banner = event
+            }
+        }
+    }
+
+    LaunchedEffect(banner) {
+        if (banner != null) {
+            delay(12_000)
+            banner = null
+        }
     }
 
     LaunchedEffect(deviceId, sessionId) {
@@ -84,19 +111,55 @@ fun TerminalScreen(deviceId: String, sessionId: String) {
             }
         }
 
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.allowFileAccess = true
-                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                    webViewClient = WebViewClient()
-                    loadUrl(url)
-                    webView = this
+        Column(modifier = Modifier.fillMaxSize()) {
+            banner?.let { event ->
+                Surface(
+                    color = when (event.kind) {
+                        "permission", "question" -> MaterialTheme.colorScheme.errorContainer
+                        else -> MaterialTheme.colorScheme.secondaryContainer
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { banner = null },
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Text(
+                            when (event.kind) {
+                                "permission" -> "Permission needed"
+                                "question" -> "Claude has a question"
+                                "finished" -> "Claude finished"
+                                else -> event.kind
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        if (event.body.isNotBlank()) {
+                            Text(event.body, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text(
+                            "Tap to dismiss",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
-            },
-        )
+            }
+
+            AndroidView(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.allowFileAccess = true
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                        webViewClient = WebViewClient()
+                        loadUrl(url)
+                        webView = this
+                    }
+                },
+            )
+        }
     }
 }

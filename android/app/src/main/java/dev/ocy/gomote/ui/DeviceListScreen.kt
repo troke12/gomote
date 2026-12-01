@@ -31,6 +31,7 @@ import dev.ocy.gomote.data.DeviceRepository
 @Composable
 fun DeviceListScreen(
     onOpenDevice: (deviceId: String) -> Unit,
+    onOpenInbox: () -> Unit,
     onOpenSettings: () -> Unit,
     onPair: () -> Unit,
 ) {
@@ -57,6 +58,7 @@ fun DeviceListScreen(
             ) {
                 Text("GoMote", style = MaterialTheme.typography.headlineMedium)
                 Row {
+                    TextButton(onClick = onOpenInbox) { Text("Inbox") }
                     TextButton(onClick = onPair) { Text("Pair") }
                     TextButton(onClick = onOpenSettings) { Text("Settings") }
                 }

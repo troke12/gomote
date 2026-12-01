@@ -20,6 +20,11 @@ data class SessionInfo(
     val status: String = "running",
     val pid: Int = 0,
     @SerialName("claude_id") val claudeId: String = "",
+    val state: String = "running",
+    @SerialName("last_output_at") val lastOutputAt: String = "",
+    @SerialName("last_event") val lastEvent: String = "",
+    @SerialName("last_body") val lastBody: String = "",
+    @SerialName("waiting_since") val waitingSince: String = "",
 )
 
 /** GET /api/projects — a folder with Claude Code history. */
@@ -40,6 +45,27 @@ data class ClaudeSession(
     val modified: String = "",
     val size: Long = 0,
     val running: Boolean = false,
+    @SerialName("pty_id") val ptyId: String = "",
+    val state: String = "idle",
+    @SerialName("last_output_at") val lastOutputAt: String = "",
+    @SerialName("last_event") val lastEvent: String = "",
+    @SerialName("last_body") val lastBody: String = "",
+    @SerialName("waiting_since") val waitingSince: String = "",
+)
+
+/** GET /api/inbox — one live session that may need the user. */
+@Serializable
+data class InboxItem(
+    @SerialName("pty_id") val ptyId: String,
+    @SerialName("claude_id") val claudeId: String = "",
+    val cwd: String = "",
+    val title: String = "",
+    val status: String = "running",
+    val state: String = "idle",
+    @SerialName("last_output_at") val lastOutputAt: String = "",
+    @SerialName("last_event") val lastEvent: String = "",
+    @SerialName("last_body") val lastBody: String = "",
+    @SerialName("waiting_since") val waitingSince: String = "",
 )
 
 /** POST /api/ws-ticket */

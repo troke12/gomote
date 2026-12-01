@@ -14,7 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import dev.ocy.gomote.MainActivity
-import dev.ocy.gomote.data.AgentEvent
+import dev.ocy.gomote.model.AgentEvent
 import dev.ocy.gomote.data.Device
 
 /**

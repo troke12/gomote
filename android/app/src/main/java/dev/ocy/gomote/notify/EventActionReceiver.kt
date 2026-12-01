@@ -5,7 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationManagerCompat
-import dev.ocy.gomote.data.AgentEvent
+import dev.ocy.gomote.model.AgentEvent
 import dev.ocy.gomote.data.ApiException
 import dev.ocy.gomote.data.DeviceRepository
 

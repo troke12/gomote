@@ -19,12 +19,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.ocy.gomote.data.DeviceRepository
 import dev.ocy.gomote.model.ClaudeSession
+import dev.ocy.gomote.notify.AgentEventBus
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -48,12 +52,33 @@ fun SessionPickerScreen(
     var loading by remember { mutableStateOf(true) }
     var opening by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(deviceId, projectPath) {
+    suspend fun reload() {
+        error = null
         withContext(Dispatchers.IO) {
             runCatching { DeviceRepository.api(context, deviceId).projectSessions(projectPath) }
-        }.onSuccess { sessions = it }
-            .onFailure { error = it.message ?: "failed to load sessions" }
+        }.onSuccess {
+            sessions = it.sortedWith(
+                compareBy<ClaudeSession> { s ->
+                    when (s.state) {
+                        "needs_input" -> 0
+                        "running" -> 1
+                        "idle" -> 2
+                        else -> 3
+                    }
+                }.thenByDescending { it.modified },
+            )
+        }.onFailure { error = it.message ?: "failed to load sessions" }
         loading = false
+    }
+
+    LaunchedEffect(deviceId, projectPath) {
+        reload()
+        // The service owns /ws/events; any event can change a session's
+        // state, so refresh (at most once a second).
+        AgentEventBus.events.collect {
+            delay(1_000)
+            reload()
+        }
     }
 
     fun open(s: ClaudeSession) {
@@ -105,13 +130,26 @@ fun SessionPickerScreen(
                                 s.title.ifEmpty { s.id.take(8) },
                                 style = MaterialTheme.typography.titleMedium,
                             )
-                            Text(
-                                buildString {
-                                    if (s.running) append("running · ")
-                                    if (s.modified.isNotEmpty()) append(s.modified)
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                StateDot(s.state)
+                                Text(
+                                    buildString {
+                                        append(stateLabel(s.state))
+                                        if (s.modified.isNotEmpty()) append(" · ${s.modified}")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            if (s.lastBody.isNotBlank()) {
+                                Text(
+                                    s.lastBody,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             if (opening == s.id) {
                                 Text("Opening…", style = MaterialTheme.typography.bodySmall)
                             }

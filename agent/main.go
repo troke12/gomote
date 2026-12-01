@@ -73,6 +73,7 @@ func runServer() {
 	api.HandleFunc("GET /api/projects", handleProjects)
 	api.HandleFunc("GET /api/projects/sessions", handleProjectSessions)
 	api.HandleFunc("GET /api/events", handleEvents)
+	api.HandleFunc("GET /api/inbox", handleInbox)
 	api.HandleFunc("POST /api/ws-ticket", handleWsTicket)
 
 	bind := cfg.Bind
@@ -177,7 +178,7 @@ func handleInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleListSessions(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, manager.List())
+	writeJSON(w, manager.Views())
 }
 
 // POST /api/sessions — spawn a new Claude Code session {cwd, profile}.
@@ -221,18 +222,31 @@ func handleProjectSessions(w http.ResponseWriter, r *http.Request) {
 		if project != "" && s.Project != project {
 			continue
 		}
-		out = append(out, sessionView{
+		view := sessionView{
 			ClaudeSession: s,
-			Running:       manager.Attach(s.ID) != nil,
-		})
+			SessionState:  SessionState{State: stateIdle},
+		}
+		if live := manager.Attach(s.ID); live != nil {
+			view.Running = true
+			view.PtyID = live.ID
+			view.SessionState = live.liveState()
+		}
+		out = append(out, view)
 	}
 	writeJSON(w, out)
+}
+
+// GET /api/inbox — live sessions of this device, most urgent first.
+func handleInbox(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, manager.Inbox())
 }
 
 // sessionView adds live-PTY state to a session discovered on disk.
 type sessionView struct {
 	ClaudeSession
-	Running bool `json:"running"`
+	Running bool   `json:"running"`
+	PtyID   string `json:"pty_id,omitempty"`
+	SessionState
 }
 
 // POST /api/sessions/resume — open an existing Claude session in a PTY.

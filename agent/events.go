@@ -35,6 +35,7 @@ const (
 	evExited     = "exited"
 	evError      = "error"
 	evResolved   = "resolved"
+	evState      = "state" // non-notifying: live session state changed
 )
 
 const (

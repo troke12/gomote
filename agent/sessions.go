@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"sync"
 	"syscall"
@@ -41,6 +42,67 @@ type Session struct {
 	idleTimer *time.Timer
 	linger    *time.Timer
 	cancel    func()
+
+	// Live state, derived from PTY output and hook events.
+	lastOutputAt time.Time
+	lastEvent    string
+	lastBody     string
+	waitingSince time.Time
+	waitingKind  string
+}
+
+// Session states shown in the app.
+const (
+	stateRunning    = "running"
+	stateIdle       = "idle"
+	stateNeedsInput = "needs_input"
+	stateExited     = "exited"
+)
+
+// SessionState — the app-facing state of one session.
+type SessionState struct {
+	State        string     `json:"state"`
+	LastOutputAt *time.Time `json:"last_output_at,omitempty"`
+	LastEvent    string     `json:"last_event,omitempty"`
+	LastBody     string     `json:"last_body,omitempty"`
+	WaitingSince *time.Time `json:"waiting_since,omitempty"`
+}
+
+// waiting reports whether the session is blocked on the user. A
+// permission prompt goes stale after the approval TTL: Claude may have
+// continued on its own, and the phone must stop asking for an answer.
+func (s *Session) waiting() bool {
+	if s.waitingSince.IsZero() {
+		return false
+	}
+	if s.waitingKind == evPermission && time.Since(s.waitingSince) > approvalTTL {
+		return false
+	}
+	return true
+}
+
+// liveState derives the state shown in the app. A session is
+// needs_input while a permission/question event is unanswered, idle after
+// Claude finished, and running otherwise.
+func (s *Session) liveState() SessionState {
+	out := SessionState{LastEvent: s.lastEvent, LastBody: s.lastBody}
+	if !s.lastOutputAt.IsZero() {
+		t := s.lastOutputAt
+		out.LastOutputAt = &t
+	}
+	switch {
+	case s.Status == "exited":
+		out.State = stateExited
+	case s.waiting():
+		out.State = stateNeedsInput
+		t := s.waitingSince
+		out.WaitingSince = &t
+	case s.lastEvent == evFinished:
+		out.State = stateIdle
+	default:
+		out.State = stateRunning
+	}
+	return out
 }
 
 // SessionManager owns every PTY on this machine.
@@ -139,13 +201,14 @@ func (m *SessionManager) spawn(cwd, profile string, args []string, claudeID stri
 	}
 
 	s := &Session{
-		ID:       newID(),
-		ClaudeID: claudeID,
-		Cwd:      cwd,
-		Profile:  profile,
-		Status:   "running",
-		Pid:      cmd.Process.Pid,
-		pty:      pt,
+		ID:           newID(),
+		ClaudeID:     claudeID,
+		Cwd:          cwd,
+		Profile:      profile,
+		Status:       "running",
+		Pid:          cmd.Process.Pid,
+		pty:          pt,
+		lastOutputAt: time.Now(),
 	}
 	s.cancel = func() { _ = pt.Close() }
 	s.idleTimer = time.AfterFunc(idleAfter, func() { m.pushIdle(s) })
@@ -224,6 +287,7 @@ func (m *SessionManager) broadcast(id string, data []byte) {
 		return
 	}
 	s.out = append(s.out, data...)
+	s.lastOutputAt = time.Now()
 	if len(s.out) > scrollbackMax {
 		s.out = append([]byte(nil), s.out[len(s.out)-scrollbackMax:]...)
 	}
@@ -249,7 +313,24 @@ func (m *SessionManager) Write(id string, data []byte) error {
 	if s.pty == nil {
 		return errNotAttached
 	}
+	// Input from the phone (or an approval) clears the waiting state.
+	var snap *Session
+	m.mu.Lock()
+	if cur, ok := m.sessions[id]; ok {
+		changed := cur.waiting() || cur.lastEvent != ""
+		cur.waitingSince = time.Time{}
+		cur.waitingKind = ""
+		cur.lastEvent = ""
+		cur.lastBody = ""
+		if changed {
+			snap = cur.snapshot()
+		}
+	}
+	m.mu.Unlock()
 	_, err := s.pty.Write(data)
+	if err == nil {
+		m.publishState(snap)
+	}
 	return err
 }
 
@@ -292,6 +373,120 @@ func (m *SessionManager) List() []*Session {
 		}
 	}
 	return out
+}
+
+// MarkEvent records a hook-derived transition for a live PTY: a
+// permission/question makes the session need the user, a finished event
+// makes it idle again.
+func (m *SessionManager) MarkEvent(ptyID, kind, body string, at time.Time) {
+	if m == nil || ptyID == "" {
+		return
+	}
+	m.mu.Lock()
+	s, ok := m.sessions[ptyID]
+	if !ok {
+		m.mu.Unlock()
+		return
+	}
+	s.lastEvent = kind
+	s.lastBody = body
+	switch kind {
+	case evPermission, evQuestion:
+		if s.waitingSince.IsZero() {
+			s.waitingSince = at
+		}
+		s.waitingKind = kind
+	default:
+		s.waitingSince = time.Time{}
+		s.waitingKind = ""
+	}
+	snap := s.snapshot()
+	m.mu.Unlock()
+
+	m.publishState(snap)
+}
+
+// PTYView is a live session plus its state.
+type PTYView struct {
+	*Session
+	SessionState
+}
+
+// Views returns every live PTY with its derived state.
+func (m *SessionManager) Views() []PTYView {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]PTYView, 0, len(m.order))
+	for _, id := range m.order {
+		s, ok := m.sessions[id]
+		if !ok {
+			continue
+		}
+		out = append(out, PTYView{Session: s, SessionState: s.liveState()})
+	}
+	return out
+}
+
+// InboxItem — one session that may need the user, on this device.
+type InboxItem struct {
+	PtyID    string `json:"pty_id"`
+	ClaudeID string `json:"claude_id,omitempty"`
+	Cwd      string `json:"cwd"`
+	Title    string `json:"title"`
+	Status   string `json:"status"`
+	SessionState
+}
+
+// statePriority orders the inbox: what needs the user comes first.
+func statePriority(state string) int {
+	switch state {
+	case stateNeedsInput:
+		return 0
+	case stateRunning:
+		return 1
+	case stateIdle:
+		return 2
+	default:
+		return 3
+	}
+}
+
+// Inbox lists the live sessions of this device, most urgent first.
+func (m *SessionManager) Inbox() []InboxItem {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]InboxItem, 0, len(m.order))
+	for _, id := range m.order {
+		s, ok := m.sessions[id]
+		if !ok {
+			continue
+		}
+		st := s.liveState()
+		out = append(out, InboxItem{
+			PtyID:        s.ID,
+			ClaudeID:     s.ClaudeID,
+			Cwd:          s.Cwd,
+			Title:        projectTitle(s.Cwd),
+			Status:       s.Status,
+			SessionState: st,
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		pi, pj := statePriority(out[i].State), statePriority(out[j].State)
+		if pi != pj {
+			return pi < pj
+		}
+		return out[i].lastOutput().After(out[j].lastOutput())
+	})
+	return out
+}
+
+// lastOutput is a helper for sorting; zero time sorts last.
+func (i InboxItem) lastOutput() time.Time {
+	if i.LastOutputAt == nil {
+		return time.Time{}
+	}
+	return *i.LastOutputAt
 }
 
 // RunningByClaude maps Claude session id → pty id for live PTYs.
@@ -423,6 +618,30 @@ func (m *SessionManager) Unsubscribe(id string, ch chan []byte) {
 }
 
 func (m *SessionManager) Done() <-chan struct{} { return m.done }
+
+// snapshot clones the session fields needed to publish a state event.
+// Callers must hold m.mu.
+func (s *Session) snapshot() *Session {
+	cp := *s
+	return &cp
+}
+
+// publishState emits a non-notifying state event so open clients can
+// refresh without polling. It is a no-op when the hub is not set.
+func (m *SessionManager) publishState(s *Session) {
+	if s == nil || eventHub == nil {
+		return
+	}
+	st := s.liveState()
+	eventHub.Publish(Event{
+		Kind:     evState,
+		PtyID:    s.ID,
+		ClaudeID: s.ClaudeID,
+		Cwd:      s.Cwd,
+		Title:    projectTitle(s.Cwd),
+		Body:     st.State,
+	})
+}
 
 var (
 	errNoSession = errNotFound{}
