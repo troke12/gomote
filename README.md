@@ -1,29 +1,33 @@
 # GoMote
 
-Android app untuk manage session **Claude Code** dari semua mesin lo lewat
-**Tailscale** — tanpa pindah fisik, tanpa Claude mobile app.
+Android app to manage **Claude Code** sessions across all your machines
+over **Tailscale** — no walking between devices, no Claude mobile app.
 
-Lihat [`DESIGN.md`](./DESIGN.md) untuk arsitektur lengkap.
+See [`DESIGN.md`](./DESIGN.md) for the full architecture and
+[`ROADMAP.md`](./ROADMAP.md) for the task breakdown.
 
-## Struktur
+## Structure
 
 ```
-agent/     — Go agent per-machine (PTY manager + WebSocket server)
+agent/     — Go agent per machine (PTY manager + WebSocket server)
 android/   — Android app (Kotlin / Jetpack Compose)
+deploy/    — systemd user service unit
 ```
 
-## Quickstart (setelah fase 1)
+## Quickstart
 
 ```bash
-# di tiap mesin
+# per machine: build + run the agent
 cd agent && go build -o gomote-agent .
 GOMOTE_TOKEN=$(openssl rand -hex 32) ./gomote-agent
 
-# di Android
+# Android
 cd android && ./gradlew installDebug
 ```
 
-## Catatan
+## Notes
 
-- Bearer token **tidak** di-commit — generate & simpan lokal.
-- Semua traffic lewat tailnet; ACL Tailscale sebagai lapis kedua.
+- The bearer token is **never** committed — generate it and keep it local.
+- All traffic stays on the tailnet; Tailscale ACL is the second layer.
+- Config file: `~/.config/gomote/config.json` (see `agent/config.go`).
+- systemd user service: `deploy/gomote.service`.
