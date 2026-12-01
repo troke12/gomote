@@ -53,6 +53,9 @@ func handleHook(w http.ResponseWriter, r *http.Request) {
 			}
 			if ok {
 				published := eventHub.Publish(ev)
+				// The session state mirrors what Claude is doing: a
+				// permission or question means it waits for the user.
+				manager.MarkEvent(published.PtyID, published.Kind, published.Body, published.CreatedAt)
 				log.Printf("hook: %s %s/%s %q", published.Kind,
 					published.Title, published.ClaudeID, published.Body)
 			}

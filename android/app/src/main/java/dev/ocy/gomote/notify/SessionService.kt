@@ -17,7 +17,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.ocy.gomote.MainActivity
 import dev.ocy.gomote.data.AgentApi
-import dev.ocy.gomote.data.AgentEvent
+import dev.ocy.gomote.model.AgentEvent
 import dev.ocy.gomote.data.Device
 import dev.ocy.gomote.data.DeviceRepository
 import dev.ocy.gomote.data.SettingsStore
@@ -121,6 +121,8 @@ class SessionService : Service() {
                 if (event.seq > 0) {
                     prefs.edit().putLong(seqKey(device.id), event.seq).apply()
                 }
+                // Open screens react to the event immediately.
+                AgentEventBus.publish(event)
                 // A fresh install replays the whole ring; old events are
                 // noise (and approvals would fail anyway).
                 if (isFresh(event)) handle(device, event)
