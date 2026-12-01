@@ -7,7 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.drawable.Icon
+import androidx.core.graphics.drawable.IconCompat
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -187,7 +187,7 @@ object NotificationCenter {
             context, notifId + if (allow) 1 else 2, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val icon = Icon.createWithResource(context, if (allow) android.R.drawable.checkbox_on_background else android.R.drawable.ic_menu_close_clear_cancel)
+        val icon = IconCompat.createWithResource(context, if (allow) android.R.drawable.checkbox_on_background else android.R.drawable.ic_menu_close_clear_cancel)
         return NotificationCompat.Action.Builder(icon, if (allow) "Allow" else "Deny", pi).build()
     }
 
@@ -207,7 +207,7 @@ object NotificationCenter {
         val input = androidx.core.app.RemoteInput.Builder(EventActionReceiver.REPLY_KEY)
             .setLabel("Reply to Claude")
             .build()
-        val icon = Icon.createWithResource(context, android.R.drawable.ic_menu_send)
+        val icon = IconCompat.createWithResource(context, android.R.drawable.ic_menu_send)
         return NotificationCompat.Action.Builder(icon, "Reply", pi)
             .addRemoteInput(input)
             .build()
