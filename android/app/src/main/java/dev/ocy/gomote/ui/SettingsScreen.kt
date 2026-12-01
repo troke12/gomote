@@ -38,7 +38,7 @@ import kotlinx.coroutines.launch
  * and scan the tailnet for `_gomote._tcp` advertisements.
  */
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit) {
     val context = LocalContext.current
     val repo = remember { DeviceRepository(context) }
     val discovery = remember { DiscoveryClient(context) }
@@ -116,7 +116,14 @@ fun SettingsScreen(onBack: () -> Unit) {
             )
 
             // ---- registered devices ----
-            Text("Agents", style = MaterialTheme.typography.titleMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                Text("Agents", style = MaterialTheme.typography.titleMedium)
+                Button(onClick = onPair) { Text("Pair with QR") }
+            }
             if (devices.isEmpty()) {
                 Text("None yet — add one below.", style = MaterialTheme.typography.bodyMedium)
             }

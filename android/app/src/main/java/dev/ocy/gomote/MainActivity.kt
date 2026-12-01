@@ -16,6 +16,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import dev.ocy.gomote.ui.DeviceListScreen
+import dev.ocy.gomote.ui.PairScreen
 import dev.ocy.gomote.ui.ProjectListScreen
 import dev.ocy.gomote.ui.SessionPickerScreen
 import dev.ocy.gomote.ui.SettingsScreen
@@ -59,6 +60,7 @@ class MainActivity : ComponentActivity() {
                     DeviceListScreen(
                         onOpenDevice = { nav.navigate("projects/$it") },
                         onOpenSettings = { nav.navigate("settings") },
+                        onPair = { nav.navigate("pair") },
                     )
                 }
                 composable("projects/{deviceId}") { entry ->
@@ -88,7 +90,18 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 composable("settings") {
-                    SettingsScreen(onBack = { nav.popBackStack() })
+                    SettingsScreen(
+                        onBack = { nav.popBackStack() },
+                        onPair = { nav.navigate("pair") },
+                    )
+                }
+                composable("pair") {
+                    PairScreen(
+                        onPaired = { deviceId ->
+                            nav.navigate("projects/$deviceId") { popUpTo("devices") }
+                        },
+                        onBack = { nav.popBackStack() },
+                    )
                 }
             }
         }
