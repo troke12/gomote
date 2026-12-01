@@ -4,7 +4,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"os"
+	"os/exec"
 	"sync"
+
+	"github.com/creack/pty"
 )
 
 // Session — one running Claude Code process inside a PTY.
@@ -13,19 +16,20 @@ type Session struct {
 	Cwd     string `json:"cwd"`
 	Profile string `json:"profile"` // claude profile / account identity
 	Status  string `json:"status"`  // running | exited
+	Pid     int    `json:"pid"`
 
-	proc   *os.Process // filled by T2 (real PTY spawn)
+	pty    *os.File
 	subs   []chan []byte
 	cancel func()
 }
 
 // SessionManager owns every session on this machine.
 type SessionManager struct {
-	mu       sync.RWMutex
-	sessions map[string]*Session
-	order    []string
+	mu        sync.RWMutex
+	sessions  map[string]*Session
+	order     []string
 	claudeBin string
-	done     chan struct{}
+	done      chan struct{}
 }
 
 func NewSessionManager(claudeBin string) *SessionManager {
@@ -36,19 +40,44 @@ func NewSessionManager(claudeBin string) *SessionManager {
 	}
 }
 
-// Spawn registers a new session. T2 replaces this stub with a real
-// pty.Start of the claude binary.
+// Spawn starts `claude` inside a fresh PTY and registers it.
 func (m *SessionManager) Spawn(cwd, profile string) (*Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+
+	if cwd == "" {
+		cwd, _ = os.UserHomeDir()
+	}
+	cmd := exec.Command(m.claudeBin)
+	cmd.Dir = cwd
+	cmd.Env = append(os.Environ(), "GOMOTE_PROFILE="+profile)
+
+	pt, err := pty.Start(cmd)
+	if err != nil {
+		return nil, err
+	}
+
 	s := &Session{
 		ID:      newID(),
 		Cwd:     cwd,
 		Profile: profile,
 		Status:  "running",
+		Pid:     cmd.Process.Pid,
+		pty:     pt,
 	}
 	m.sessions[s.ID] = s
 	m.order = append(m.order, s.ID)
+
+	// Watch for process exit; flip status so the app can show it.
+	go func() {
+		_ = cmd.Wait()
+		m.mu.Lock()
+		if cur, ok := m.sessions[s.ID]; ok {
+			cur.Status = "exited"
+		}
+		m.mu.Unlock()
+	}()
+
 	return s, nil
 }
 
@@ -102,5 +131,3 @@ func newID() string {
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
 }
-
-var _ = os.Stdout
