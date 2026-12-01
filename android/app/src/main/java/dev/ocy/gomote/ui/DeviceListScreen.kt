@@ -13,31 +13,30 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.ocy.gomote.data.DeviceRegistry
 
 /**
- * Root screen: the machines (devices) running a GoMote agent.
- * Static list for now — auto-discovery lands in T10.
+ * Root screen: the machines running a GoMote agent (T6).
  */
 @Composable
 fun DeviceListScreen(
-    onOpenSession: (deviceId: String, sessionId: String) -> Unit,
+    onOpenDevice: (deviceId: String) -> Unit,
 ) {
-    val devices = listOf("laptop" to "laptop.tailnet.ts.net", "desktop" to "desktop.tailnet.ts.net")
     Surface {
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item { Text("GoMote", style = MaterialTheme.typography.headlineMedium) }
-            items(devices.size) { i ->
-                val (name, host) = devices[i]
+            items(DeviceRegistry.devices.size) { i ->
+                val d = DeviceRegistry.devices[i]
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onOpenSession(name, "demo") },
+                        .clickable { onOpenDevice(d.id) },
                 ) {
-                    Text(name, style = MaterialTheme.typography.titleLarge)
-                    Text(host, style = MaterialTheme.typography.bodySmall)
+                    Text(d.displayName, style = MaterialTheme.typography.titleLarge)
+                    Text(d.host, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

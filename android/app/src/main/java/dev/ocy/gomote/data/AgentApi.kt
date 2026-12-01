@@ -1,26 +1,45 @@
 package dev.ocy.gomote.data
 
-import dev.ocy.gomote.model.AgentInfo
 import dev.ocy.gomote.model.SessionInfo
 import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
- * REST client untuk GoMote agent di satu host tailscale.
- *
- * Base URL contoh: http://laptop.tailnet-xyz.ts.net:8090
- * (MagicDNS) — IP tailscale statis juga oke.
+ * REST client for a single GoMote agent.
+ * Base URL: http://<magicdns-host>:8090
  */
-class AgentApi(
-    private val baseUrl: String,
-    private val bearerToken: String,
-) {
+class AgentApi(private val device: Device, private val bearerToken: String) {
+    private val http = OkHttpClient()
     private val json = Json { ignoreUnknownKeys = true }
 
-    // TODO: OkHttpClient + interceptor Authorization: Bearer <token>
-    //   + konverter kotlinx.serialization.
+    private fun get(path: String): String {
+        val request = Request.Builder()
+            .url("http://${device.host}:${device.port}$path")
+            .header("Authorization", "Bearer $bearerToken")
+            .build()
+        http.newCall(request).execute().use { resp ->
+            return resp.body?.string().orEmpty()
+        }
+    }
 
-    suspend fun info(): AgentInfo = TODO("fase 2")
-    suspend fun listSessions(): List<SessionInfo> = TODO("fase 2")
-    suspend fun createSession(cwd: String, profile: String): SessionInfo = TODO("fase 2")
-    suspend fun deleteSession(id: String) = TODO("fase 2")
+    /** GET /api/sessions */
+    fun listSessions(): List<SessionInfo> =
+        json.decodeFromString(get("/api/sessions"))
+
+    /** POST /api/sessions {cwd, profile} */
+    fun createSession(cwd: String, profile: String): SessionInfo {
+        val body = """{"cwd":"$cwd","profile":"$profile"}"""
+            .toRequestBody("application/json".toMediaTypeOrNull())
+        val request = Request.Builder()
+            .url("http://${device.host}:${device.port}/api/sessions")
+            .header("Authorization", "Bearer $bearerToken")
+            .post(body)
+            .build()
+        http.newCall(request).execute().use { resp ->
+            return json.decodeFromString(resp.body?.string().orEmpty())
+        }
+    }
 }

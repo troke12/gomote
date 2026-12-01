@@ -7,11 +7,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import dev.ocy.gomote.ui.DeviceListScreen
+import dev.ocy.gomote.ui.SessionListScreen
 import dev.ocy.gomote.ui.TerminalScreen
 
 /**
- * Single-activity host. Navigation graph:
- *   devices → terminal/{deviceId}/{sessionId}
+ * Navigation graph: devices → sessions/{deviceId} → terminal/{deviceId}/{sessionId}
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -21,7 +21,16 @@ class MainActivity : ComponentActivity() {
             NavHost(navController, startDestination = "devices") {
                 composable("devices") {
                     DeviceListScreen(
-                        onOpenSession = { deviceId, sessionId ->
+                        onOpenDevice = { deviceId ->
+                            navController.navigate("sessions/$deviceId")
+                        },
+                    )
+                }
+                composable("sessions/{deviceId}") { entry ->
+                    val deviceId = entry.arguments?.getString("deviceId").orEmpty()
+                    SessionListScreen(
+                        deviceId = deviceId,
+                        onOpenSession = { sessionId ->
                             navController.navigate("terminal/$deviceId/$sessionId")
                         },
                     )
