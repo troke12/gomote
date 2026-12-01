@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 var (
 	manager   *SessionManager
@@ -30,6 +30,8 @@ func main() {
 		switch os.Args[1] {
 		case "hook":
 			os.Exit(runHook(os.Args[2:]))
+		case "pair":
+			os.Exit(runPair(os.Args[2:]))
 		case "install-hooks":
 			os.Exit(runInstallHooks(os.Args[2:]))
 		case "uninstall-hooks":
@@ -39,7 +41,7 @@ func main() {
 			return
 		default:
 			fmt.Fprintf(os.Stderr,
-				"usage: %s [hook notify|stop | install-hooks | uninstall-hooks | version]\n",
+				"usage: %s [hook notify|stop | pair | install-hooks | uninstall-hooks | version]\n",
 				filepath.Base(os.Args[0]))
 			os.Exit(2)
 		}
@@ -73,18 +75,26 @@ func runServer() {
 	api.HandleFunc("GET /api/events", handleEvents)
 	api.HandleFunc("POST /api/ws-ticket", handleWsTicket)
 
-	root := http.NewServeMux()
-	// WebSockets do their own auth: bearer header OR single-use ticket.
-	root.HandleFunc("GET /ws/sessions/{id}", handleWebSocket)
-	root.HandleFunc("GET /ws/events", handleEventSocket)
-	root.Handle("/", bearerAuth(api))
-
-	startHookListener(cfg)
-
 	bind := cfg.Bind
 	if bind == "" {
 		bind = defaultBind()
 	}
+	pairing = newPairStore()
+	pairDevice = cfg.DeviceName
+	pairPort = cfg.Port
+	pairHostAddr = advertisedHost(bind)
+
+	root := http.NewServeMux()
+	// WebSockets do their own auth: bearer header OR single-use ticket.
+	root.HandleFunc("GET /ws/sessions/{id}", handleWebSocket)
+	root.HandleFunc("GET /ws/events", handleEventSocket)
+	// The only unauthenticated route: a single-use pairing code is the
+	// credential. See handlePairRedeem.
+	root.HandleFunc("POST /api/pair", handlePairRedeem)
+	root.Handle("/", bearerAuth(api))
+
+	startHookListener(cfg)
+
 	if bind == "0.0.0.0" || bind == "::" {
 		log.Printf("warning: binding to %s exposes the agent on every interface (token-only protection); prefer the tailnet IP", bind)
 	}
@@ -105,6 +115,7 @@ func runServer() {
 func startHookListener(cfg Config) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /internal/hook", handleHook)
+	mux.HandleFunc("POST /internal/pair", handlePairIssue)
 
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.HookPort))
 	srv := &http.Server{

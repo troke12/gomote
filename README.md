@@ -48,12 +48,17 @@ cat > ~/.config/gomote/config.json <<EOF
 EOF
 ./gomote-agent
 
+# with the agent running: print a QR the phone can scan
+./gomote-agent pair
+
 # Android: open android/ in Android Studio, or with Gradle installed
 cd android && gradle installDebug
 ```
 
-Then in the app: **Settings → Add agent** (or **Scan network** for mDNS),
-paste the same bearer token, and open the device.
+Then in the app: tap **Pair** and scan the QR from `gomote-agent pair`
+(the code is single-use and expires in 2 minutes), or add the agent manually
+in **Settings** with the bearer token. **Scan network** finds mDNS
+advertisements but still needs the token.
 
 ## Notifications
 
@@ -79,6 +84,22 @@ still on screen — if it moved, tapping the notification opens the terminal
 instead.
 
 Without hooks the app still works; you just get no notifications.
+
+## Pairing
+
+`gomote-agent pair` asks the running agent for a code over loopback, so the
+agent must be up. The QR is `gomote://pair?host=…&port=…&code=…`; the app
+trades the code at `POST /api/pair` for the bearer token. Codes are 8
+characters (~40 bits), single-use, valid for 2 minutes, and limited to 5
+attempts per minute per peer. Only `POST /api/pair` is unauthenticated.
+
+If the phone reaches the machine through a different address than the bind
+(WSL portproxy, MagicDNS), pass it explicitly:
+
+```bash
+./gomote-agent pair --host my-laptop.tailnet.ts.net
+./gomote-agent pair --json   # machine-readable, no QR
+```
 
 ## Configuration
 

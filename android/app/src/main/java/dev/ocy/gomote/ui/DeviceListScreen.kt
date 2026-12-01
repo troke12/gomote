@@ -32,6 +32,7 @@ import dev.ocy.gomote.data.DeviceRepository
 fun DeviceListScreen(
     onOpenDevice: (deviceId: String) -> Unit,
     onOpenSettings: () -> Unit,
+    onPair: () -> Unit,
 ) {
     val context = LocalContext.current
     val repo = remember { DeviceRepository(context) }
@@ -55,12 +56,15 @@ fun DeviceListScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text("GoMote", style = MaterialTheme.typography.headlineMedium)
-                TextButton(onClick = onOpenSettings) { Text("Settings") }
+                Row {
+                    TextButton(onClick = onPair) { Text("Pair") }
+                    TextButton(onClick = onOpenSettings) { Text("Settings") }
+                }
             }
 
             if (devices.isEmpty()) {
                 Text(
-                    "No agents yet. Open Settings to add one,\nor scan for agents on the tailnet.",
+                    "No agents yet. Tap Pair to scan the QR from\n`gomote-agent pair`, or add one in Settings.",
                     style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.padding(top = 24.dp),
                 )
