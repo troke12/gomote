@@ -8,6 +8,7 @@ import kotlinx.serialization.Serializable
 data class AgentInfo(
     @SerialName("device_name") val deviceName: String,
     val version: String,
+    @SerialName("server_time") val serverTime: String,
 )
 
 /** GET /api/sessions → [...] */
@@ -17,10 +18,5 @@ data class SessionInfo(
     val cwd: String,
     val profile: String,
     val status: String,
-)
-
-/** Frame WebSocket: arah server → client (output PTY). */
-@Serializable
-data class OutputFrame(
-    val data: String, // UTF-8 output, ANSI sudah di-strip agent
+    val pid: Int = 0,
 )
