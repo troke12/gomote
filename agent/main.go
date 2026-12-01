@@ -5,26 +5,55 @@ package main
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 var (
 	manager   *SessionManager
 	tickets   = newTicketStore()
 	authToken string
+	eventHub  *EventHub
 )
 
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "hook":
+			os.Exit(runHook(os.Args[2:]))
+		case "install-hooks":
+			os.Exit(runInstallHooks(os.Args[2:]))
+		case "uninstall-hooks":
+			os.Exit(runUninstallHooks(os.Args[2:]))
+		case "version", "-version", "--version":
+			fmt.Println(version)
+			return
+		default:
+			fmt.Fprintf(os.Stderr,
+				"usage: %s [hook notify|stop | install-hooks | uninstall-hooks | version]\n",
+				filepath.Base(os.Args[0]))
+			os.Exit(2)
+		}
+	}
+	runServer()
+}
+
+func runServer() {
 	cfg := loadConfig()
+	if err := cfg.validate(); err != nil {
+		log.Fatal(err)
+	}
 	authToken = cfg.BearerToken
+	eventHub = newEventHub(cfg.DeviceName)
 
 	manager = NewSessionManager(cfg.ClaudeBin)
 	manager.SetSkipPermissions(cfg.SkipPermissions == nil || *cfg.SkipPermissions)
@@ -37,14 +66,20 @@ func main() {
 	api.HandleFunc("POST /api/sessions", handleCreateSession)
 	api.HandleFunc("POST /api/sessions/resume", handleResumeSession)
 	api.HandleFunc("DELETE /api/sessions/{id}", handleDeleteSession)
+	api.HandleFunc("POST /api/sessions/{id}/approve", handleApprove)
+	api.HandleFunc("POST /api/sessions/{id}/input", handleInput)
 	api.HandleFunc("GET /api/projects", handleProjects)
 	api.HandleFunc("GET /api/projects/sessions", handleProjectSessions)
+	api.HandleFunc("GET /api/events", handleEvents)
 	api.HandleFunc("POST /api/ws-ticket", handleWsTicket)
 
 	root := http.NewServeMux()
-	// WebSocket does its own auth: bearer header OR single-use ticket.
+	// WebSockets do their own auth: bearer header OR single-use ticket.
 	root.HandleFunc("GET /ws/sessions/{id}", handleWebSocket)
+	root.HandleFunc("GET /ws/events", handleEventSocket)
 	root.Handle("/", bearerAuth(api))
+
+	startHookListener(cfg)
 
 	bind := cfg.Bind
 	if bind == "" {
@@ -60,8 +95,28 @@ func main() {
 		Handler:           root,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	log.Printf("gomote agent v%s listening on %s (device=%s)", version, addr, cfg.DeviceName)
+	log.Printf("gomote agent v%s listening on %s (device=%s, hooks=127.0.0.1:%d)",
+		version, addr, cfg.DeviceName, cfg.HookPort)
 	log.Fatal(srv.ListenAndServe())
+}
+
+// startHookListener serves Claude hooks on loopback only, even when the main
+// listener is bound to 0.0.0.0 for WSL.
+func startHookListener(cfg Config) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /internal/hook", handleHook)
+
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.HookPort))
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           bearerAuth(mux),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil {
+			log.Printf("hook listener disabled (%s): %v", addr, err)
+		}
+	}()
 }
 
 // bearerOK reports whether the request carries the correct bearer token.
