@@ -1,8 +1,11 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -44,6 +47,43 @@ func TestBuildHookEventQuestionAndFinished(t *testing.T) {
 
 	if _, ok := buildHookEvent(hookPayload{StopHookActive: true}, "stop", nil, time.Now()); ok {
 		t.Fatal("stop_hook_active must be ignored")
+	}
+}
+
+func TestHandleHookDropsUnboundFinished(t *testing.T) {
+	oldHub, oldManager := eventHub, manager
+	eventHub, manager = newEventHub("dev"), nil
+	defer func() { eventHub, manager = oldHub, oldManager }()
+
+	srv := httptest.NewServer(http.HandlerFunc(handleHook))
+	defer srv.Close()
+
+	post := func(body string) {
+		t.Helper()
+		resp, err := http.Post(srv.URL+"?kind=stop", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+
+	// No PTY of ours: Claude is running in a terminal on the machine itself.
+	post(`{"session_id":"local","cwd":"/tmp/x"}`)
+	if n := len(eventHub.Since(0, 0)); n != 0 {
+		t.Fatalf("unbound finished published %d events", n)
+	}
+
+	// A permission prompt from an external session still reaches the phone.
+	resp, err := http.Post(
+		srv.URL+"?kind=notify", "application/json",
+		strings.NewReader(`{"session_id":"local","cwd":"/tmp/x","message":"Claude needs your permission to use Bash"}`),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if n := len(eventHub.Since(0, 0)); n != 1 {
+		t.Fatalf("unbound permission published %d events", n)
 	}
 }
 

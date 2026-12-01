@@ -40,8 +40,16 @@ class DeviceRepository(context: Context) {
 
     fun token(deviceId: String): String = prefs.getString(tokenKey(deviceId), "") ?: ""
 
+    /** Global switch for the background notification service. */
+    fun backgroundNotifications(): Boolean = prefs.getBoolean(KEY_BACKGROUND, false)
+
+    fun setBackgroundNotifications(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BACKGROUND, enabled).apply()
+    }
+
     companion object {
         private const val KEY_DEVICES = "devices"
+        private const val KEY_BACKGROUND = "background_notifications"
         private fun tokenKey(id: String) = "token_$id"
 
         /** Builds a REST client for a saved device, or null if unknown. */

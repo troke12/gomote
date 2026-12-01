@@ -1,8 +1,13 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 func TestEventHubSeqReplayAndResolve(t *testing.T) {
@@ -76,5 +81,102 @@ func TestPostLimit(t *testing.T) {
 	}
 	if !l.allow("", 0) {
 		t.Fatal("empty key must always pass")
+	}
+}
+
+func TestEventSocketAuthAndReplay(t *testing.T) {
+	oldHub, oldToken := eventHub, authToken
+	eventHub, authToken = newEventHub("dev"), "test-token"
+	defer func() { eventHub, authToken = oldHub, oldToken }()
+
+	first := eventHub.Publish(Event{Kind: evFinished, Body: "ready"})
+
+	srv := httptest.NewServer(http.HandlerFunc(handleEventSocket))
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated status = %d", resp.StatusCode)
+	}
+
+	header := http.Header{"Authorization": []string{"Bearer test-token"}}
+	conn, _, err := websocket.DefaultDialer.Dial(
+		"ws"+strings.TrimPrefix(srv.URL, "http")+"?since=0", header,
+	)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+
+	var hello struct {
+		Type string `json:"type"`
+		Seq  uint64 `json:"seq"`
+	}
+	if err := conn.ReadJSON(&hello); err != nil {
+		t.Fatalf("hello: %v", err)
+	}
+	if hello.Type != "hello" || hello.Seq != first.Seq {
+		t.Fatalf("hello = %+v", hello)
+	}
+
+	var replay Event
+	if err := conn.ReadJSON(&replay); err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	if replay.ID != first.ID || replay.Body != "ready" {
+		t.Fatalf("replay = %+v", replay)
+	}
+
+	live := eventHub.Publish(Event{Kind: evQuestion, Body: "need input"})
+	var pushed Event
+	if err := conn.ReadJSON(&pushed); err != nil {
+		t.Fatalf("live: %v", err)
+	}
+	if pushed.ID != live.ID {
+		t.Fatalf("live = %+v", pushed)
+	}
+}
+
+func TestHookHTTPPublishesEvent(t *testing.T) {
+	oldHub, oldManager := eventHub, manager
+	eventHub, manager = newEventHub("dev"), nil
+	defer func() { eventHub, manager = oldHub, oldManager }()
+
+	srv := httptest.NewServer(http.HandlerFunc(handleHook))
+	defer srv.Close()
+
+	body := `{"session_id":"c1","cwd":"/home/ocy/gomote","message":"Claude needs your permission to use Bash"}`
+	resp, err := http.Post(srv.URL+"?kind=notify", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+
+	list := eventHub.Since(0, 0)
+	if len(list) != 1 {
+		t.Fatalf("events = %d", len(list))
+	}
+	if list[0].Kind != evPermission || list[0].Title != "gomote" {
+		t.Fatalf("event = %+v", list[0])
+	}
+
+	// A malformed payload must still answer 204 and publish nothing.
+	resp, err = http.Post(srv.URL+"?kind=notify", "application/json", strings.NewReader("not json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("bad payload status = %d", resp.StatusCode)
+	}
+	if n := len(eventHub.Since(0, 0)); n != 1 {
+		t.Fatalf("malformed payload published %d events", n)
 	}
 }

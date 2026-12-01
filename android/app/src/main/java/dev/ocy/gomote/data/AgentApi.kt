@@ -48,7 +48,7 @@ class AgentApi(private val device: Device, private val bearerToken: String) {
 
     private fun exec(request: Request): String =
         http.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            if (!resp.isSuccessful) throw ApiException(resp.code, resp.body?.string().orEmpty())
             resp.body?.string().orEmpty()
         }
 
@@ -88,6 +88,29 @@ class AgentApi(private val device: Device, private val bearerToken: String) {
         exec(newRequest("/api/sessions/$id", "DELETE"))
     }
 
+    /** Answers a permission event. Throws ApiException(409) when stale. */
+    fun approve(ptyId: String, eventId: String, allow: Boolean) {
+        val payload = buildJsonObject {
+            put("event_id", eventId)
+            put("decision", if (allow) "allow" else "deny")
+        }.toString().toRequestBody(JSON)
+        exec(newRequest("/api/sessions/$ptyId/approve", "POST", payload))
+    }
+
+    /** Writes a reply into the session and submits it. */
+    fun sendInput(ptyId: String, text: String, eventId: String? = null) {
+        val payload = buildJsonObject {
+            put("text", text)
+            put("submit", true)
+            if (eventId != null) put("event_id", eventId)
+        }.toString().toRequestBody(JSON)
+        exec(newRequest("/api/sessions/$ptyId/input", "POST", payload))
+    }
+
+    /** Device-level event stream: replay after `since`, then live. */
+    fun eventsRequest(since: Long): Request =
+        newRequest("/ws/events", query = mapOf("since" to since.toString()))
+
     /** Single-use ticket for the WebView WebSocket handshake. */
     fun wsTicket(): String {
         val body = "".toRequestBody(JSON)
@@ -99,3 +122,6 @@ class AgentApi(private val device: Device, private val bearerToken: String) {
         private val JSON = "application/json".toMediaType()
     }
 }
+
+/** Non-2xx response. `code` lets callers treat 409 (stale prompt) specially. */
+class ApiException(val code: Int, message: String) : IOException("HTTP $code $message")

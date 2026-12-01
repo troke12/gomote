@@ -41,6 +41,12 @@ func handleHook(w http.ResponseWriter, r *http.Request) {
 		if json.Unmarshal(body, &p) == nil {
 			ev, ok := buildHookEvent(p, kind, manager, time.Now())
 			if ok {
+				if ev.Kind == evFinished && ev.PtyID == "" {
+					// Claude running in the user's own terminal. Pinging the
+					// phone after every turn would be noise; permission and
+					// question events are still worth delivering.
+					ok = false
+				}
 				if ev.Kind == evFinished && !hookLimit.allow(p.SessionID, 30*time.Second) {
 					ok = false
 				}

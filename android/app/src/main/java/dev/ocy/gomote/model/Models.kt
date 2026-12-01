@@ -48,3 +48,21 @@ data class WsTicket(
     val ticket: String,
     @SerialName("expires_in_seconds") val expiresInSeconds: Int = 30,
 )
+
+/** GET /ws/events — one device-level notification event. */
+@Serializable
+data class AgentEvent(
+    val seq: Long = 0,
+    val id: String = "",
+    val kind: String = "",
+    val device: String = "",
+    @SerialName("claude_id") val claudeId: String = "",
+    @SerialName("pty_id") val ptyId: String = "",
+    val cwd: String = "",
+    val title: String = "",
+    val body: String = "",
+    val tool: String = "",
+    val command: String = "",
+    val ref: String = "",
+    @SerialName("created_at") val createdAt: String = "",
+)
