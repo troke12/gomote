@@ -1,7 +1,7 @@
 # GoMote — System Design
 
-Status: **proposal** · Scope: notification / attention pipeline, plus the runtime
-it depends on · Related: [`DESIGN.md`](../DESIGN.md), [`design/README.md`](../design/README.md)
+Status: **P0–P2 implemented** (agent + Android code; Android not yet compiled on a
+device) · Scope: notification / attention pipeline, plus the runtime it depends on · Related: [`DESIGN.md`](../DESIGN.md), [`design/README.md`](../design/README.md)
 
 The phone already opens sessions. This document makes the other direction work:
 **Claude tells you when it needs you**, and you can answer without opening the app.
@@ -117,6 +117,12 @@ write to).
 Precedence: a hook event suppresses the heuristic for the same session for 60 s.
 The heuristic only runs for sessions with at least one subscriber (the app is
 watching), so it can never nag about a session nobody opened.
+
+A `finished` event with no PTY of ours is dropped: hooks are installed globally,
+so Claude running in your own terminal at the desk would otherwise buzz the
+phone after every turn. `permission` and `question` events from those sessions
+are still delivered (they cannot be answered from the shade, but they open the
+app), because a blocked prompt is worth knowing about.
 
 Patterns for the heuristic live in the agent, versioned per Claude release:
 

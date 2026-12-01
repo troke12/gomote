@@ -5,8 +5,9 @@ Open the **Claude Code sessions that already exist** on your machines
 Pick a folder → pick a session → the real TUI opens. Close the app and the
 same session is still there to resume later.
 
-See [`DESIGN.md`](./DESIGN.md) for the architecture and
-[`ROADMAP.md`](./ROADMAP.md) for the task history.
+See [`DESIGN.md`](./DESIGN.md) for the architecture,
+[`docs/system-design.md`](./docs/system-design.md) for the notification
+pipeline and [`ROADMAP.md`](./ROADMAP.md) for the task history.
 
 ## Structure
 
@@ -47,12 +48,37 @@ cat > ~/.config/gomote/config.json <<EOF
 EOF
 ./gomote-agent
 
-# Android
-cd android && ./gradlew installDebug
+# Android: open android/ in Android Studio, or with Gradle installed
+cd android && gradle installDebug
 ```
 
 Then in the app: **Settings → Add agent** (or **Scan network** for mDNS),
 paste the same bearer token, and open the device.
+
+## Notifications
+
+Claude Code hooks let the agent tell your phone when a session needs you,
+even with the app closed. On each machine:
+
+```bash
+./gomote-agent install-hooks   # merges into ~/.claude/settings.json, backs up once
+./gomote-agent uninstall-hooks # removes only GoMote's entries
+./gomote-agent install-hooks --dry-run
+```
+
+Restart running Claude sessions afterwards. Hooks talk to the agent on
+`127.0.0.1:8091` only and always exit 0, so a dead agent cannot block Claude.
+
+In the app, turn on **Settings → Background notifications**. It runs a
+foreground service with one WebSocket per agent and shows a silent
+"Watching N sessions" notification (with a Stop action). Claude prompts
+arrive in the **Claude questions** channel with **Allow / Deny / Reply**
+actions; finished turns go to the quieter **Claude finished** channel.
+Allow sends Enter, Deny sends Esc, and both are refused unless the prompt is
+still on screen — if it moved, tapping the notification opens the terminal
+instead.
+
+Without hooks the app still works; you just get no notifications.
 
 ## Configuration
 
@@ -61,14 +87,15 @@ paste the same bearer token, and open the device.
 | Key | Default | Notes |
 |---|---|---|
 | `port` | `8090` | HTTP + WebSocket port |
+| `hook_port` | `8091` | Claude hooks, **loopback only** |
 | `bearer_token` | — | required, one per agent |
 | `device_name` | hostname | shown in the app / mDNS |
 | `claude_bin` | `claude` | absolute path helps under systemd |
 | `bind` | auto | tailnet `100.64.0.0/10` IP, else `127.0.0.1` |
 | `skip_permissions` | `true` | `--dangerously-skip-permissions` + `IS_SANDBOX=1` |
 
-Env overrides: `GOMOTE_TOKEN`, `GOMOTE_BIND`, `GOMOTE_CONFIG_FILE`,
-`GOMOTE_CLAUDE_DIR` (default `~/.claude`).
+Env overrides: `GOMOTE_TOKEN`, `GOMOTE_BIND`, `GOMOTE_HOOK_PORT`,
+`GOMOTE_CONFIG_FILE`, `GOMOTE_CLAUDE_DIR` (default `~/.claude`).
 
 ### Agent inside WSL
 

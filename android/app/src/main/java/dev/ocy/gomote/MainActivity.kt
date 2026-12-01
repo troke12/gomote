@@ -3,10 +3,14 @@ package dev.ocy.gomote
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -16,18 +20,24 @@ import dev.ocy.gomote.ui.ProjectListScreen
 import dev.ocy.gomote.ui.SessionPickerScreen
 import dev.ocy.gomote.ui.SettingsScreen
 import dev.ocy.gomote.ui.TerminalScreen
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * Navigation: devices → projects/{deviceId} → sessions/{deviceId}?project=…
  *             → terminal/{deviceId}/{sessionId}, plus settings.
+ *
+ * Also handles `gomote://session/<deviceId>/<ptyId>` from notifications.
  */
 class MainActivity : ComponentActivity() {
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    private val pendingLink = MutableStateFlow<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingLink.value = routeFrom(intent)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -38,6 +48,12 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val nav = rememberNavController()
+            val link by pendingLink.collectAsState()
+            LaunchedEffect(link) {
+                val route = link ?: return@LaunchedEffect
+                nav.navigate(route)
+                pendingLink.value = null
+            }
             NavHost(nav, startDestination = "devices") {
                 composable("devices") {
                     DeviceListScreen(
@@ -76,6 +92,21 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingLink.value = routeFrom(intent)
+    }
+
+    /** `gomote://session/<device>/<pty>` → `terminal/<device>/<pty>`. */
+    private fun routeFrom(intent: Intent?): String? {
+        val uri = intent?.data ?: return null
+        if (uri.scheme != "gomote" || uri.host != "session") return null
+        val segments = uri.pathSegments
+        if (segments.size < 2 || segments[0].isEmpty() || segments[1].isEmpty()) return null
+        return "terminal/${segments[0]}/${segments[1]}"
     }
 
     private fun encode(value: String): String =

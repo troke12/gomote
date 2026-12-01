@@ -14,6 +14,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import dev.ocy.gomote.data.Device
 import dev.ocy.gomote.data.DeviceRepository
 import dev.ocy.gomote.discovery.DiscoveryClient
+import dev.ocy.gomote.notify.SessionService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -51,6 +53,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     var token by remember { mutableStateOf("") }
     var found by remember { mutableStateOf<List<Triple<String, String, Int>>>(emptyList()) }
     var scanning by remember { mutableStateOf(false) }
+    var background by remember { mutableStateOf(repo.backgroundNotifications()) }
 
     fun resetForm() {
         editingId = null; name = ""; host = ""; port = "8090"; token = ""
@@ -85,6 +88,32 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Text("Settings", style = MaterialTheme.typography.headlineMedium)
                 TextButton(onClick = onBack) { Text("Back") }
             }
+
+            // ---- background notifications ----
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Background notifications", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Keeps agents connected so Allow/Deny/Reply arrive while the app is closed.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(
+                    checked = background,
+                    onCheckedChange = { on ->
+                        repo.setBackgroundNotifications(on)
+                        background = on
+                        if (on) SessionService.start(context) else SessionService.stop(context)
+                    },
+                )
+            }
+            Text(
+                "Hooks: run  gomote-agent install-hooks  on each machine.",
+                style = MaterialTheme.typography.bodySmall,
+            )
 
             // ---- registered devices ----
             Text("Agents", style = MaterialTheme.typography.titleMedium)

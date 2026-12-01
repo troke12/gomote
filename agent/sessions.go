@@ -174,6 +174,7 @@ func (m *SessionManager) spawn(cwd, profile string, args []string, claudeID stri
 	go func() {
 		_ = cmd.Wait()
 		m.mu.Lock()
+		_, stillTracked := m.sessions[s.ID]
 		if cur, ok := m.sessions[s.ID]; ok {
 			cur.Status = "exited"
 		}
@@ -181,6 +182,19 @@ func (m *SessionManager) spawn(cwd, profile string, args []string, claudeID stri
 			delete(m.byClaude, claudeID)
 		}
 		m.mu.Unlock()
+
+		// An explicit Kill removes the session first, so this only fires
+		// when Claude exited on its own.
+		if stillTracked && eventHub != nil {
+			eventHub.Publish(Event{
+				Kind:     evExited,
+				PtyID:    s.ID,
+				ClaudeID: claudeID,
+				Cwd:      s.Cwd,
+				Title:    projectTitle(s.Cwd),
+				Body:     "Session ended",
+			})
+		}
 	}()
 
 	return s, nil
@@ -251,6 +265,21 @@ func (m *SessionManager) Resize(id string, cols, rows uint16) error {
 		return errNotAttached
 	}
 	return pty.Setsize(s.pty, &pty.Winsize{Cols: cols, Rows: rows})
+}
+
+// Tail returns up to n bytes of the most recent scrollback.
+func (m *SessionManager) Tail(id string, n int) []byte {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	s, ok := m.sessions[id]
+	if !ok || n <= 0 {
+		return nil
+	}
+	out := s.out
+	if len(out) > n {
+		out = out[len(out)-n:]
+	}
+	return append([]byte(nil), out...)
 }
 
 func (m *SessionManager) List() []*Session {

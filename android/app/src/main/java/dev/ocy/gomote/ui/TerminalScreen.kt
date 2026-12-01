@@ -2,7 +2,6 @@ package dev.ocy.gomote.ui
 
 import android.annotation.SuppressLint
 import android.net.Uri
-import android.webkit.JavascriptInterface
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -24,13 +23,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.ocy.gomote.data.DeviceRepository
-import dev.ocy.gomote.notify.Notifier
+import dev.ocy.gomote.notify.ActiveSession
+import dev.ocy.gomote.notify.SessionService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
  * Live TUI: xterm.js in a WebView, bridged to the agent's PTY over a
- * WebSocket authenticated with a single-use ticket.
+ * WebSocket authenticated with a single-use ticket. While this screen is
+ * open its session is marked active so the notification service suppresses
+ * system notifications for it.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -39,8 +41,12 @@ fun TerminalScreen(deviceId: String, sessionId: String) {
     var pageUrl by remember(deviceId, sessionId) { mutableStateOf<String?>(null) }
     var error by remember(deviceId, sessionId) { mutableStateOf<String?>(null) }
 
+    DisposableEffect(deviceId, sessionId) {
+        SessionService.active = ActiveSession(deviceId, sessionId)
+        onDispose { SessionService.active = null }
+    }
+
     LaunchedEffect(deviceId, sessionId) {
-        Notifier.ensureChannel(context)
         withContext(Dispatchers.IO) {
             runCatching {
                 val repo = DeviceRepository(context)
@@ -87,22 +93,10 @@ fun TerminalScreen(deviceId: String, sessionId: String) {
                     settings.allowFileAccess = true
                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                     webViewClient = WebViewClient()
-                    addJavascriptInterface(
-                        TerminalBridge {
-                            Notifier.notifyDone(context, "GoMote", "Claude finished responding")
-                        },
-                        "GoMote",
-                    )
                     loadUrl(url)
                     webView = this
                 }
             },
         )
     }
-}
-
-/** Exposed to xterm.html as `window.GoMote`. */
-private class TerminalBridge(private val onIdle: () -> Unit) {
-    @JavascriptInterface
-    fun onIdle() = onIdle()
 }
