@@ -23,6 +23,8 @@ func main() {
 	manager = NewSessionManager(cfg.ClaudeBin)
 	manager.restore() // re-adopt sessions that survived an agent restart (T9)
 
+	advertise(cfg.Port, cfg.DeviceName) // mDNS broadcast for auto-discovery (T10)
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/info", handleInfo)
 	mux.HandleFunc("GET /api/sessions", handleListSessions)
