@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -166,4 +168,29 @@ func TestSkipPermissionsLaunch(t *testing.T) {
 	if len(env) != 1 || env[0] != "IS_SANDBOX=1" {
 		t.Fatalf("IS_SANDBOX missing from env: %v", env)
 	}
+}
+
+func TestSpawnAppliesDangerousMode(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "fake-claude")
+	script := "#!/bin/sh\necho \"SANDBOX=$IS_SANDBOX ARGS=$*\"\nsleep 5\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	m := newTestManager(t)
+	m.claudeBin = bin
+	m.SetSkipPermissions(true)
+
+	s, err := m.Spawn("", "")
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	defer m.Kill(s.ID)
+
+	ch, err := m.Subscribe(s.ID)
+	if err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	<-ch // GOMOTE_RESET
+	waitFor(t, ch, "SANDBOX=1 ARGS=--dangerously-skip-permissions", 5*time.Second)
 }
