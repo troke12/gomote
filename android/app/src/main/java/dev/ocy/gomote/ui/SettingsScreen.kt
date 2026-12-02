@@ -60,6 +60,7 @@ fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit) {
     var found by remember { mutableStateOf<List<Triple<String, String, Int>>>(emptyList()) }
     var scanning by remember { mutableStateOf(false) }
     var background by remember { mutableStateOf(repo.backgroundNotifications()) }
+    var autoSend by remember { mutableStateOf(repo.uploadAutoSend()) }
     var health by remember { mutableStateOf<Map<String, DeviceHealth>>(emptyMap()) }
 
     fun testConnection(id: String) {
@@ -149,6 +150,16 @@ fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit) {
                     },
                 )
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Auto-send uploads", style = MaterialTheme.typography.titleMedium)
+                    Text("After uploading an image, send `Read <path>` + Enter to the session.", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked = autoSend, onCheckedChange = { repo.setUploadAutoSend(it); autoSend = it })
+            }
             Text(
                 "Hooks: run  gomote-agent install-hooks  on each machine.",
                 style = MaterialTheme.typography.bodySmall,
@@ -202,6 +213,24 @@ fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit) {
                         lastSeq = repo.lastEventSeq(d.id),
                         onEditToken = { loadForm(d.id) },
                     )
+                    val enabled = repo.deviceEnabled(d.id)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Watch device in background", style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = enabled, onCheckedChange = { v -> repo.setDeviceEnabled(d.id, v); devices = repo.devices(); if (background) SessionService.start(context) })
+                    }
+                    var qh by remember(d.id) { mutableStateOf(repo.quietHoursEnabled(d.id)) }
+                    var qhStart by remember(d.id) { mutableStateOf(repo.quietHoursStart(d.id).toString()) }
+                    var qhEnd by remember(d.id) { mutableStateOf(repo.quietHoursEnd(d.id).toString()) }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Quiet hours mute finished", style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = qh, onCheckedChange = { v -> repo.setQuietHoursEnabled(d.id, v); qh = v })
+                    }
+                    if (qh) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(value = qhStart, onValueChange = { qhStart = it.filter(Char::isDigit).take(4); it.toIntOrNull()?.let { m -> repo.setQuietHours(d.id, m.coerceIn(0,1439), qhEnd.toIntOrNull()?.coerceIn(0,1439) ?: 420) } }, label = { Text("Start min") }, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = qhEnd, onValueChange = { qhEnd = it.filter(Char::isDigit).take(4); it.toIntOrNull()?.let { m -> repo.setQuietHours(d.id, qhStart.toIntOrNull()?.coerceIn(0,1439) ?: 1320, m.coerceIn(0,1439)) } }, label = { Text("End min") }, modifier = Modifier.weight(1f))
+                        }
+                    }
                 }
             }
 

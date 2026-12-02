@@ -5,12 +5,17 @@ import android.net.Uri
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -20,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -33,6 +39,7 @@ import dev.ocy.gomote.notify.SessionService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -48,6 +55,36 @@ fun TerminalScreen(deviceId: String, sessionId: String, onShowDiff: () -> Unit =
     var pageUrl by remember(deviceId, sessionId) { mutableStateOf<String?>(null) }
     var error by remember(deviceId, sessionId) { mutableStateOf<String?>(null) }
     var banner by remember(deviceId, sessionId) { mutableStateOf<AgentEvent?>(null) }
+    var uploadStatus by remember(deviceId, sessionId) { mutableStateOf<String?>(null) }
+    var uploading by remember(deviceId, sessionId) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null || uploading) return@rememberLauncherForActivityResult
+        uploading = true
+        uploadStatus = "Uploading image…"
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Could not read image")
+                    if (bytes.size > 10 * 1024 * 1024) error("Image is over 10 MB")
+                    val mime = context.contentResolver.getType(uri) ?: "image/png"
+                    val name = "upload-" + System.currentTimeMillis() + when {
+                        mime.contains("png") -> ".png"
+                        mime.contains("webp") -> ".webp"
+                        else -> ".jpg"
+                    }
+                    val raw = DeviceRepository.api(context, deviceId).uploadImage(sessionId, bytes, name, mime)
+                    val path = Regex("\"path\"\\s*:\\s*\"([^\"]+)\"").find(raw)?.groupValues?.get(1) ?: error("Bad upload response")
+                    if (DeviceRepository(context).uploadAutoSend()) {
+                        DeviceRepository.api(context, deviceId).sendInput(sessionId, "Read $path")
+                    }
+                    path
+                }
+            }
+            uploading = false
+            uploadStatus = result.fold(onSuccess = { "Uploaded: $it" }, onFailure = { it.message ?: "Upload failed" })
+        }
+    }
 
     DisposableEffect(deviceId, sessionId) {
         SessionService.active = ActiveSession(deviceId, sessionId)
@@ -117,6 +154,16 @@ fun TerminalScreen(deviceId: String, sessionId: String, onShowDiff: () -> Unit =
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(uploadStatus ?: "Terminal", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                Row {
+                    Button(onClick = { pickImage.launch("image/*") }, enabled = !uploading) { Text(if (uploading) "Uploading…" else "Attach") }
+                    Button(onClick = { webView?.evaluateJavascript("window.GoMoteCopyLast && window.GoMoteCopyLast(200)", null) }) { Text("Copy 200") }
+                }
+            }
             banner?.let { event ->
                 Surface(
                     color = when (event.kind) {
@@ -172,6 +219,11 @@ fun TerminalScreen(deviceId: String, sessionId: String, onShowDiff: () -> Unit =
                             @android.webkit.JavascriptInterface
                             fun onFontSize(size: Int) {
                                 DeviceRepository(ctx).setTerminalFontSize(size)
+                            }
+                            @android.webkit.JavascriptInterface
+                            fun onCopy(text: String) {
+                                val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("GoMote terminal", text))
                             }
                         }, "GoMote")
                         webViewClient = WebViewClient()

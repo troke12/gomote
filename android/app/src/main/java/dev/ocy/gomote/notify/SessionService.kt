@@ -97,13 +97,21 @@ class SessionService : Service() {
     @Synchronized
     private fun connectAll() {
         val repo = DeviceRepository(this)
-        var enabled = 0
-        repo.devices().forEach { device ->
-            if (repo.token(device.id).isBlank()) return@forEach
-            enabled++
+        val devices = repo.devices().filter { repo.token(it.id).isNotBlank() && repo.deviceEnabled(it.id) }
+        val activeDevices = devices.take(MAX_DEVICES)
+        devices.drop(MAX_DEVICES).forEach { device ->
+            NotificationCenter.postNotice(this, device.id, "", "Device limit",
+                "GoMote watches at most $MAX_DEVICES devices. Disable another device in Settings.")
+        }
+        activeDevices.forEach { device ->
             if (!sockets.containsKey(device.id)) connect(device)
         }
-        startForegroundNotification(if (enabled == 0) "No agents configured" else "Watching $enabled ${if (enabled == 1) "session" else "sessions"}")
+        // close sockets for disabled/removed devices
+        sockets.keys.filter { id -> activeDevices.none { it.id == id } }.forEach { id ->
+            sockets.remove(id)?.close(1000, "disabled")
+        }
+        val enabled = activeDevices.size
+        startForegroundNotification(if (enabled == 0) "No agents configured" else "Watching $enabled ${if (enabled == 1) "device" else "devices"}")
     }
 
     @Synchronized
@@ -165,10 +173,14 @@ class SessionService : Service() {
         when (event.kind) {
             "resolved" -> NotificationCenter.cancelRef(this, event.ref)
             "exited" -> NotificationCenter.cancelSession(this, device.id, event.claudeId)
-            "permission", "question", "finished" -> {
+            "permission", "question", "waiting", "finished", "summary" -> {
                 val open = active
                 // Never notify for the session the user is looking at.
                 if (open != null && open.deviceId == device.id && open.ptyId == event.ptyId) return
+                val repo = DeviceRepository(this)
+                val now = java.time.LocalTime.now()
+                val nowMin = now.hour * 60 + now.minute
+                if (event.kind == "finished" && repo.isQuietHoursActive(device.id, nowMin)) return
                 NotificationCenter.post(this, device, event)
             }
         }
@@ -230,6 +242,7 @@ class SessionService : Service() {
         const val ACTION_START = "dev.ocy.gomote.action.START_NOTIFICATIONS"
         const val ACTION_STOP = "dev.ocy.gomote.action.STOP_NOTIFICATIONS"
         private const val SERVICE_NOTIF = 1
+        private const val MAX_DEVICES = 3
 
         @Volatile
         var running: Boolean = false

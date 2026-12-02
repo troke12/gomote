@@ -59,12 +59,21 @@ class DeviceRepository(context: Context) {
         prefs.edit().putInt(KEY_FONT_SIZE, sp).apply()
     }
 
+    fun uploadAutoSend(): Boolean = prefs.getBoolean(KEY_UPLOAD_AUTO_SEND, true)
+    fun setUploadAutoSend(enabled: Boolean) = prefs.edit().putBoolean(KEY_UPLOAD_AUTO_SEND, enabled).apply()
+
     fun quietHoursEnabled(deviceId: String): Boolean = prefs.getBoolean("qh_${deviceId}_enabled", false)
     fun setQuietHoursEnabled(deviceId: String, v: Boolean) = prefs.edit().putBoolean("qh_${deviceId}_enabled", v).apply()
     fun quietHoursStart(deviceId: String): Int = prefs.getInt("qh_${deviceId}_start", 22 * 60)
     fun quietHoursEnd(deviceId: String): Int = prefs.getInt("qh_${deviceId}_end", 7 * 60)
     fun setQuietHours(deviceId: String, startMin: Int, endMin: Int) {
         prefs.edit().putInt("qh_${deviceId}_start", startMin).putInt("qh_${deviceId}_end", endMin).apply()
+    }
+    fun isQuietHoursActive(deviceId: String, nowMinutes: Int): Boolean {
+        if (!quietHoursEnabled(deviceId)) return false
+        val start = quietHoursStart(deviceId)
+        val end = quietHoursEnd(deviceId)
+        return if (start == end) true else if (start < end) nowMinutes in start until end else nowMinutes >= start || nowMinutes < end
     }
 
     fun deviceEnabled(deviceId: String): Boolean = prefs.getBoolean("enabled_$deviceId", true)
@@ -83,6 +92,7 @@ class DeviceRepository(context: Context) {
         private const val KEY_BACKGROUND = "background_notifications"
         private const val KEY_UNLOCK_APPROVALS = "unlock_for_approvals"
         private const val KEY_FONT_SIZE = "terminal_font_size"
+        private const val KEY_UPLOAD_AUTO_SEND = "upload_auto_send"
         private fun tokenKey(id: String) = "token_$id"
         private fun lastSeenKey(id: String) = "last_seen_$id"
         private fun seqKey(id: String) = "seq_$id"

@@ -140,3 +140,7 @@ ACL.
 - All traffic stays on the tailnet; Tailscale ACL is the second layer.
 - Tokens on the phone live in EncryptedSharedPreferences.
 - systemd user service: `deploy/gomote.service`.
+
+## Battery and background notifications
+
+Android OEMs may stop background WebSockets. In Settings, check **Battery optimisation** and request exemption if needed. GoMote also runs a 15-minute WorkManager watchdog and can restart on boot. On aggressive devices (Xiaomi/MIUI, Samsung, Oppo, Huawei), also allow background activity/autostart for GoMote in system settings. With background notifications off, GoMote makes no periodic wake-ups.

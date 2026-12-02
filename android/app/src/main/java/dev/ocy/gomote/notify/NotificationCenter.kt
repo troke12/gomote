@@ -61,8 +61,8 @@ object NotificationCenter {
     /** Posts one event; ignores kinds the phone does not surface. */
     fun post(context: Context, device: Device, event: AgentEvent) {
         if (!canNotify(context)) return
-        val urgent = event.kind == "permission" || event.kind == "question"
-        if (!urgent && event.kind != "finished") return
+        val urgent = event.kind == "permission" || event.kind == "question" || event.kind == "waiting"
+        if (!urgent && event.kind != "finished" && event.kind != "summary") return
 
         val key = "${device.id}|${event.claudeId}|${event.kind}"
         val id = synchronized(this) {
@@ -103,20 +103,25 @@ object NotificationCenter {
             .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
             .setContentIntent(openIntent(context, device.id, event.ptyId, id))
             .setAutoCancel(true)
-            .setOnlyAlertOnce(event.kind == "finished")
+            .setOnlyAlertOnce(event.kind == "finished" || event.kind == "summary")
             .setCategory(
                 if (urgent) NotificationCompat.CATEGORY_REMINDER
                 else NotificationCompat.CATEGORY_PROGRESS,
             )
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setGroup("gomote_${device.id}")
+        if (event.kind == "summary") {
+            builder.setGroupSummary(true)
+        }
 
         if (urgent && event.ptyId.isNotEmpty()) {
             if (event.kind == "permission") {
                 builder.addAction(action(context, device.id, event, id, true))
                 builder.addAction(action(context, device.id, event, id, false))
             }
-            builder.addAction(replyAction(context, device.id, event, id))
+            if (event.kind != "waiting") {
+                builder.addAction(replyAction(context, device.id, event, id))
+            }
         }
 
         try {
