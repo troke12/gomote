@@ -14,16 +14,26 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import dev.ocy.gomote.data.Device
+import dev.ocy.gomote.data.DeviceHealth
 import dev.ocy.gomote.data.DeviceRepository
+import dev.ocy.gomote.BuildConfig
+import dev.ocy.gomote.data.checkDeviceHealth
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Root screen: machines registered in Settings.
@@ -37,18 +47,41 @@ fun DeviceListScreen(
 ) {
     val context = LocalContext.current
     val repo = remember { DeviceRepository(context) }
+    val scope = rememberCoroutineScope()
     var devices by remember { mutableStateOf(repo.devices()) }
+    var health by remember { mutableStateOf<Map<String, DeviceHealth>>(emptyMap()) }
+
+    fun refreshHealth(targets: List<Device> = devices) {
+        targets.forEach { d ->
+            if (repo.token(d.id).isBlank()) {
+                health = health + (d.id to DeviceHealth.Offline("No token", tokenRejected = true))
+                return@forEach
+            }
+            health = health + (d.id to DeviceHealth.Checking)
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    checkDeviceHealth(DeviceRepository.api(context, d.id), BuildConfig.VERSION_NAME)
+                }
+                if (result is DeviceHealth.Online) repo.setLastSeen(d.id, System.currentTimeMillis())
+                health = health + (d.id to result)
+            }
+        }
+    }
 
     // Re-read the list whenever the screen comes back to the foreground
     // (e.g. after adding a device in Settings).
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) devices = repo.devices()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                devices = repo.devices()
+                refreshHealth(devices)
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    LaunchedEffect(Unit) { refreshHealth(devices) }
 
     Surface {
         Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
@@ -83,10 +116,22 @@ fun DeviceListScreen(
                                 .clickable { onOpenDevice(d.id) }
                                 .padding(vertical = 6.dp),
                         ) {
-                            Text(d.displayName, style = MaterialTheme.typography.titleLarge)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                DeviceHealthDot(health[d.id])
+                                Text(d.displayName, style = MaterialTheme.typography.titleLarge)
+                            }
                             Text(
                                 "${d.host}:${d.port}",
                                 style = MaterialTheme.typography.bodySmall,
+                            )
+                            DeviceHealthSummary(
+                                health = health[d.id],
+                                lastSeenMs = repo.lastSeen(d.id),
+                                lastSeq = repo.lastEventSeq(d.id),
+                                onEditToken = onOpenSettings,
                             )
                         }
                     }

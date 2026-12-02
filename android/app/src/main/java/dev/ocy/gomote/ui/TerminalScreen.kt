@@ -79,12 +79,14 @@ fun TerminalScreen(deviceId: String, sessionId: String) {
                 val repo = DeviceRepository(context)
                 val device = repo.find(deviceId) ?: error("device not found")
                 val ticket = DeviceRepository.api(context, deviceId).wsTicket()
+                val fontSize = repo.terminalFontSize()
                 buildString {
                     append("file:///android_asset/xterm.html")
                     append("?host=").append(Uri.encode(device.host))
                     append("&port=").append(device.port)
                     append("&session=").append(Uri.encode(sessionId))
                     append("&ticket=").append(Uri.encode(ticket))
+                    append("&fontSize=").append(fontSize)
                 }
             }
         }.onSuccess { pageUrl = it }
@@ -105,7 +107,10 @@ fun TerminalScreen(deviceId: String, sessionId: String) {
 
         var webView by remember { mutableStateOf<WebView?>(null) }
         DisposableEffect(Unit) {
+            val activity = context as? android.app.Activity
+            activity?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             onDispose {
+                activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 webView?.destroy()
                 webView = null
             }
@@ -154,6 +159,13 @@ fun TerminalScreen(deviceId: String, sessionId: String) {
                         settings.domStorageEnabled = true
                         settings.allowFileAccess = true
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                        settings.textZoom = 100
+                        addJavascriptInterface(object {
+                            @android.webkit.JavascriptInterface
+                            fun onFontSize(size: Int) {
+                                DeviceRepository(ctx).setTerminalFontSize(size)
+                            }
+                        }, "GoMote")
                         webViewClient = WebViewClient()
                         loadUrl(url)
                         webView = this

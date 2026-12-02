@@ -93,6 +93,25 @@ class AgentApi(private val device: Device, private val bearerToken: String) {
         exec(newRequest("/api/sessions/$id", "DELETE"))
     }
 
+    fun aliasSession(claudeId: String, alias: String) {
+        val payload = buildJsonObject {
+            put("claude_id", claudeId)
+            put("alias", alias)
+        }.toString().toRequestBody(JSON)
+        exec(newRequest("/api/projects/sessions/alias", "POST", payload))
+    }
+
+    fun archiveSession(claudeId: String, confirm: String) {
+        val payload = buildJsonObject {
+            put("claude_id", claudeId)
+            put("confirm", confirm)
+        }.toString().toRequestBody(JSON)
+        exec(newRequest("/api/projects/sessions/archive", "POST", payload))
+    }
+
+    fun search(query: String): String =
+        exec(newRequest("/api/search", query = mapOf("q" to query)))
+
     /** Answers a permission event. Throws ApiException(409) when stale. */
     fun approve(ptyId: String, eventId: String, allow: Boolean) {
         val payload = buildJsonObject {

@@ -63,6 +63,7 @@ class SessionService : Service() {
         running = true
         NotificationCenter.ensureChannels(this)
         watchNetwork()
+        ServiceWatchdog.schedule(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -85,6 +86,9 @@ class SessionService : Service() {
         sockets.values.forEach { it.close(1000, "service stopped") }
         sockets.clear()
         main.removeCallbacksAndMessages(null)
+        if (!DeviceRepository(this).backgroundNotifications()) {
+            ServiceWatchdog.cancel(this)
+        }
         super.onDestroy()
     }
 

@@ -27,11 +27,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.ocy.gomote.data.Device
+import dev.ocy.gomote.data.DeviceHealth
 import dev.ocy.gomote.data.DeviceRepository
+import dev.ocy.gomote.BuildConfig
+import dev.ocy.gomote.data.checkDeviceHealth
 import dev.ocy.gomote.discovery.DiscoveryClient
+import dev.ocy.gomote.notify.ServiceWatchdog
 import dev.ocy.gomote.notify.SessionService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Manage agents: add / edit / delete devices, store their bearer token,
@@ -54,6 +60,19 @@ fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit) {
     var found by remember { mutableStateOf<List<Triple<String, String, Int>>>(emptyList()) }
     var scanning by remember { mutableStateOf(false) }
     var background by remember { mutableStateOf(repo.backgroundNotifications()) }
+    var health by remember { mutableStateOf<Map<String, DeviceHealth>>(emptyMap()) }
+
+    fun testConnection(id: String) {
+        val d = repo.find(id) ?: return
+        health = health + (id to DeviceHealth.Checking)
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                checkDeviceHealth(DeviceRepository.api(context, id), BuildConfig.VERSION_NAME)
+            }
+            if (result is DeviceHealth.Online) repo.setLastSeen(id, System.currentTimeMillis())
+            health = health + (id to result)
+        }
+    }
 
     fun resetForm() {
         editingId = null; name = ""; host = ""; port = "8090"; token = ""
@@ -110,10 +129,45 @@ fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit) {
                     },
                 )
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Require unlock for approvals", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Ask for biometrics/device credential before Allow/Deny from the shade.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                var unlock by remember { mutableStateOf(repo.unlockForApprovals()) }
+                Switch(
+                    checked = unlock,
+                    onCheckedChange = { on ->
+                        repo.setUnlockForApprovals(on)
+                        unlock = on
+                    },
+                )
+            }
             Text(
                 "Hooks: run  gomote-agent install-hooks  on each machine.",
                 style = MaterialTheme.typography.bodySmall,
             )
+            val ignoring = ServiceWatchdog.isIgnoringBatteryOptimizations(context)
+            Text(
+                if (ignoring) "Battery optimisation: exempt" else "Battery optimisation: not optimised (may kill background notifications)",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (ignoring) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            )
+            if (!ignoring) {
+                TextButton(onClick = {
+                    context.startActivity(
+                        android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                            data = android.net.Uri.parse("package:${context.packageName}")
+                        }
+                    )
+                }) { Text("Request battery exemption") }
+            }
 
             // ---- registered devices ----
             Row(
@@ -128,17 +182,26 @@ fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit) {
                 Text("None yet — add one below.", style = MaterialTheme.typography.bodyMedium)
             }
             devices.forEach { d ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("${d.displayName}  ·  ${d.host}:${d.port}")
-                    Row {
-                        TextButton(onClick = { loadForm(d.id) }) { Text("Edit") }
-                        TextButton(onClick = {
-                            repo.delete(d.id); devices = repo.devices()
-                        }) { Text("Delete") }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("${d.displayName}  ·  ${d.host}:${d.port}")
+                        Row {
+                            TextButton(onClick = { testConnection(d.id) }) { Text("Test") }
+                            TextButton(onClick = { loadForm(d.id) }) { Text("Edit") }
+                            TextButton(onClick = {
+                                repo.delete(d.id); devices = repo.devices()
+                            }) { Text("Delete") }
+                        }
                     }
+                    DeviceHealthSummary(
+                        health = health[d.id],
+                        lastSeenMs = repo.lastSeen(d.id),
+                        lastSeq = repo.lastEventSeq(d.id),
+                        onEditToken = { loadForm(d.id) },
+                    )
                 }
             }
 

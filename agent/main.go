@@ -72,6 +72,9 @@ func runServer() {
 	api.HandleFunc("POST /api/sessions/{id}/input", handleInput)
 	api.HandleFunc("GET /api/projects", handleProjects)
 	api.HandleFunc("GET /api/projects/sessions", handleProjectSessions)
+	api.HandleFunc("POST /api/projects/sessions/alias", handleSessionAlias)
+	api.HandleFunc("POST /api/projects/sessions/archive", handleArchiveSession)
+	api.HandleFunc("GET /api/search", handleSearch)
 	api.HandleFunc("GET /api/events", handleEvents)
 	api.HandleFunc("GET /api/inbox", handleInbox)
 	api.HandleFunc("POST /api/ws-ticket", handleWsTicket)
@@ -225,6 +228,9 @@ func handleProjectSessions(w http.ResponseWriter, r *http.Request) {
 		view := sessionView{
 			ClaudeSession: s,
 			SessionState:  SessionState{State: stateIdle},
+		}
+		if title := displayTitle(s); title != "" {
+			view.Title = title
 		}
 		if live := manager.Attach(s.ID); live != nil {
 			view.Running = true

@@ -8,7 +8,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,6 +54,10 @@ fun SessionPickerScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var opening by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }
+    var renameTarget by remember { mutableStateOf<ClaudeSession?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var archiveTarget by remember { mutableStateOf<ClaudeSession?>(null) }
 
     suspend fun reload() {
         error = null
@@ -96,6 +103,19 @@ fun SessionPickerScreen(
         }
     }
 
+    fun createNew() {
+        if (opening != null) return
+        opening = "new"
+        error = null
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { DeviceRepository.api(context, deviceId).createSession(projectPath, "") }
+            }.onSuccess { onOpened(it.id) }
+                .onFailure { error = it.message ?: "failed to create session" }
+            opening = null
+        }
+    }
+
     Surface {
         Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
             Row(
@@ -106,21 +126,36 @@ fun SessionPickerScreen(
                     projectPath.substringAfterLast('/').ifEmpty { projectPath },
                     style = MaterialTheme.typography.headlineSmall,
                 )
-                TextButton(onClick = onBack) { Text("Back") }
+                Row {
+                    TextButton(onClick = { createNew() }, enabled = opening == null) { Text("New") }
+                    TextButton(onClick = onBack) { Text("Back") }
+                }
             }
             Text(projectPath, style = MaterialTheme.typography.bodySmall)
+            OutlinedTextField(
+                value = query, onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                label = { Text("Search sessions") },
+                singleLine = true,
+            )
 
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
             if (loading) {
                 Text("Loading sessions…", modifier = Modifier.padding(top = 16.dp))
             } else {
+                val filtered = if (query.isBlank()) sessions else {
+                    val q = query.trim().lowercase()
+                    sessions.filter { s ->
+                        s.title.lowercase().contains(q) || s.id.lowercase().contains(q) || s.project.lowercase().contains(q)
+                    }
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(top = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    items(sessions.size) { i ->
-                        val s = sessions[i]
+                    items(filtered.size) { i ->
+                        val s = filtered[i]
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -153,9 +188,72 @@ fun SessionPickerScreen(
                             if (opening == s.id) {
                                 Text("Opening…", style = MaterialTheme.typography.bodySmall)
                             }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { renameTarget = s; renameText = s.title }) { Text("Rename") }
+                                if (s.running && s.ptyId.isNotBlank()) {
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) {
+                                                runCatching { DeviceRepository.api(context, deviceId).deleteSession(s.ptyId) }
+                                            }.onFailure { error = it.message }
+                                            reload()
+                                        }
+                                    }) { Text("Kill") }
+                                }
+                                TextButton(onClick = { archiveTarget = s }) { Text("Archive") }
+                            }
                         }
                     }
                 }
+            }
+
+            renameTarget?.let { target ->
+                AlertDialog(
+                    onDismissRequest = { renameTarget = null },
+                    title = { Text("Rename session") },
+                    text = {
+                        OutlinedTextField(value = renameText, onValueChange = { renameText = it }, label = { Text("Alias") })
+                    },
+                    confirmButton = {
+                        Button(onClick = {
+                            val s = target
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    runCatching { DeviceRepository.api(context, deviceId).aliasSession(s.id, renameText.trim()) }
+                                }.onFailure { error = it.message }
+                                renameTarget = null
+                                reload()
+                            }
+                        }) { Text("Save") }
+                    },
+                    dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Cancel") } },
+                )
+            }
+
+            archiveTarget?.let { target ->
+                var confirm by remember(target.id) { mutableStateOf("") }
+                AlertDialog(
+                    onDismissRequest = { archiveTarget = null },
+                    title = { Text("Archive session history?") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("This moves ${target.id.take(8)}.jsonl into ~/.config/gomote/archive/. Type ARCHIVE to confirm.")
+                            OutlinedTextField(value = confirm, onValueChange = { confirm = it }, label = { Text("Type ARCHIVE") })
+                        }
+                    },
+                    confirmButton = {
+                        Button(onClick = {
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    runCatching { DeviceRepository.api(context, deviceId).archiveSession(target.id, confirm) }
+                                }.onFailure { error = it.message }
+                                archiveTarget = null
+                                reload()
+                            }
+                        }, enabled = confirm == "ARCHIVE") { Text("Archive") }
+                    },
+                    dismissButton = { TextButton(onClick = { archiveTarget = null }) { Text("Cancel") } },
+                )
             }
         }
     }
