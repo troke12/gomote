@@ -183,12 +183,24 @@ object NotificationCenter {
     ): NotificationCompat.Action {
         val actionName = if (allow) EventActionReceiver.ACTION_ALLOW else EventActionReceiver.ACTION_DENY
         val intent = EventActionReceiver.intent(context, actionName, deviceId, event, notifId)
-        val pi = PendingIntent.getBroadcast(
-            context, notifId + if (allow) 1 else 2, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val repo = DeviceRepository(context)
+        val needsUnlock = event.kind == "permission" && repo.unlockForApprovals()
+        val pi = if (needsUnlock) {
+            PendingIntent.getActivity(
+                context, notifId + if (allow) 1 else 2,
+                ApprovalUnlockActivity.wrap(context, intent),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        } else {
+            PendingIntent.getBroadcast(
+                context, notifId + if (allow) 1 else 2, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
         val icon = IconCompat.createWithResource(context, if (allow) android.R.drawable.checkbox_on_background else android.R.drawable.ic_menu_close_clear_cancel)
-        return NotificationCompat.Action.Builder(icon, if (allow) "Allow" else "Deny", pi).build()
+        val builder = NotificationCompat.Action.Builder(icon, if (allow) "Allow" else "Deny", pi)
+        if (needsUnlock) builder.setAuthenticationRequired(true)
+        return builder.build()
     }
 
     private fun replyAction(

@@ -47,10 +47,45 @@ class DeviceRepository(context: Context) {
         prefs.edit().putBoolean(KEY_BACKGROUND, enabled).apply()
     }
 
+    fun unlockForApprovals(): Boolean = prefs.getBoolean(KEY_UNLOCK_APPROVALS, true)
+
+    fun setUnlockForApprovals(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_UNLOCK_APPROVALS, enabled).apply()
+    }
+
+    fun terminalFontSize(): Int = prefs.getInt(KEY_FONT_SIZE, 13).let { if (it in listOf(12,13,15)) it else 13 }
+
+    fun setTerminalFontSize(sp: Int) {
+        prefs.edit().putInt(KEY_FONT_SIZE, sp).apply()
+    }
+
+    fun quietHoursEnabled(deviceId: String): Boolean = prefs.getBoolean("qh_${deviceId}_enabled", false)
+    fun setQuietHoursEnabled(deviceId: String, v: Boolean) = prefs.edit().putBoolean("qh_${deviceId}_enabled", v).apply()
+    fun quietHoursStart(deviceId: String): Int = prefs.getInt("qh_${deviceId}_start", 22 * 60)
+    fun quietHoursEnd(deviceId: String): Int = prefs.getInt("qh_${deviceId}_end", 7 * 60)
+    fun setQuietHours(deviceId: String, startMin: Int, endMin: Int) {
+        prefs.edit().putInt("qh_${deviceId}_start", startMin).putInt("qh_${deviceId}_end", endMin).apply()
+    }
+
+    fun deviceEnabled(deviceId: String): Boolean = prefs.getBoolean("enabled_$deviceId", true)
+    fun setDeviceEnabled(deviceId: String, enabled: Boolean) = prefs.edit().putBoolean("enabled_$deviceId", enabled).apply()
+
+    fun lastSeen(deviceId: String): Long = prefs.getLong(lastSeenKey(deviceId), 0L)
+
+    fun setLastSeen(deviceId: String, atMs: Long) {
+        prefs.edit().putLong(lastSeenKey(deviceId), atMs).apply()
+    }
+
+    fun lastEventSeq(deviceId: String): Long = prefs.getLong(seqKey(deviceId), 0L)
+
     companion object {
         private const val KEY_DEVICES = "devices"
         private const val KEY_BACKGROUND = "background_notifications"
+        private const val KEY_UNLOCK_APPROVALS = "unlock_for_approvals"
+        private const val KEY_FONT_SIZE = "terminal_font_size"
         private fun tokenKey(id: String) = "token_$id"
+        private fun lastSeenKey(id: String) = "last_seen_$id"
+        private fun seqKey(id: String) = "seq_$id"
 
         /** Builds a REST client for a saved device, or null if unknown. */
         fun api(context: Context, deviceId: String): AgentApi {

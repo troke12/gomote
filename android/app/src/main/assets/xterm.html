@@ -6,11 +6,31 @@
 <link rel="stylesheet" href="xterm.css">
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
-  #term { position: absolute; inset: 0; }
+  body { display: flex; flex-direction: column; }
+  #term { flex: 1; min-height: 0; }
+  #keys { display: flex; gap: 6px; padding: 6px; background: #111; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #keys.hidden { display: none; }
+  #keys button { background: #222; color: #eee; border: 1px solid #444; border-radius: 6px; padding: 8px 10px; font: 13px monospace; flex: 0 0 auto; }
+  #keys button:active { background: #444; }
 </style>
 </head>
 <body>
 <div id="term"></div>
+<div id="keys">
+  <button data-k="Esc">Esc</button>
+  <button data-k="Tab">Tab</button>
+  <button data-k="Ctrl">Ctrl</button>
+  <button data-k="Left">←</button>
+  <button data-k="Up">↑</button>
+  <button data-k="Down">↓</button>
+  <button data-k="Right">→</button>
+  <button data-k="^C">^C</button>
+  <button data-k="/">/</button>
+  <button data-k="Enter">Enter</button>
+  <button id="font-down">A-</button>
+  <button id="font-up">A+</button>
+  <button id="hide-keys">Hide</button>
+</div>
 <script src="xterm.js"></script>
 <script src="addon-fit.js"></script>
 <script>
@@ -20,12 +40,14 @@
   var port = p.get('port') || '8090';
   var session = p.get('session') || '';
   var ticket = p.get('ticket') || '';
+  var fontSize = parseInt(p.get('fontSize') || '13', 10);
+  if ([12,13,15].indexOf(fontSize) < 0) fontSize = 13;
 
   var term = new Terminal({
     cursorBlink: true,
     convertEol: false,
     fontFamily: 'monospace',
-    fontSize: 13,
+    fontSize: fontSize,
     scrollback: 5000,
     theme: { background: '#000000' }
   });
@@ -37,9 +59,16 @@
   var url = 'ws://' + host + ':' + port + '/ws/sessions/' + encodeURIComponent(session) +
             '?ticket=' + encodeURIComponent(ticket);
   var ws = new WebSocket(url);
+  var ctrlArmed = false;
 
-  function sendResize() {
-    if (ws.readyState === 1) ws.send('GOMOTE_RESIZE ' + term.cols + ':' + term.rows);
+  function send(data) { if (ws.readyState === 1) ws.send(data); }
+  function sendResize() { if (ws.readyState === 1) ws.send('GOMOTE_RESIZE ' + term.cols + ':' + term.rows); }
+  function setFontSize(size) {
+    fontSize = size;
+    term.options.fontSize = size;
+    fit.fit();
+    sendResize();
+    if (window.GoMote && window.GoMote.onFontSize) window.GoMote.onFontSize(size);
   }
 
   ws.onopen = function () { fit.fit(); sendResize(); term.focus(); };
@@ -57,11 +86,48 @@
     term.write('\r\n\x1b[31m[disconnected — reopen the session to reconnect]\x1b[0m');
   };
 
-  term.onData(function (d) { if (ws.readyState === 1) ws.send(d); });
-  term.onResize(function (e) {
-    if (ws.readyState === 1) ws.send('GOMOTE_RESIZE ' + e.cols + ':' + e.rows);
+  term.onData(function (d) {
+    if (ctrlArmed) {
+      ctrlArmed = false;
+      document.querySelector('[data-k="Ctrl"]').style.background = '#222';
+      if (d.length === 1) {
+        var c = d.toUpperCase().charCodeAt(0);
+        if (c >= 64 && c <= 95) { send(String.fromCharCode(c - 64)); return; }
+      }
+    }
+    send(d);
   });
+  term.onResize(function (e) { if (ws.readyState === 1) ws.send('GOMOTE_RESIZE ' + e.cols + ':' + e.rows); });
   window.addEventListener('resize', function () { fit.fit(); });
+
+  var keyMap = {
+    Esc: '\x1b', Tab: '\t', Enter: '\r', Left: '\x1b[D', Up: '\x1b[A', Down: '\x1b[B', Right: '\x1b[C', '^C': '\x03', '/': '/'
+  };
+  document.querySelectorAll('[data-k]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var k = btn.getAttribute('data-k');
+      if (k === 'Ctrl') {
+        ctrlArmed = !ctrlArmed;
+        btn.style.background = ctrlArmed ? '#555' : '#222';
+        term.focus();
+        return;
+      }
+      send(keyMap[k] || '');
+      term.focus();
+    });
+  });
+  document.getElementById('font-down').addEventListener('click', function () {
+    var sizes = [12,13,15]; var i = sizes.indexOf(fontSize); if (i > 0) setFontSize(sizes[i-1]);
+  });
+  document.getElementById('font-up').addEventListener('click', function () {
+    var sizes = [12,13,15]; var i = sizes.indexOf(fontSize); if (i < sizes.length-1) setFontSize(sizes[i+1]);
+  });
+  document.getElementById('hide-keys').addEventListener('click', function () {
+    document.getElementById('keys').classList.add('hidden');
+    fit.fit(); sendResize();
+  });
+  window.GoMoteShowKeys = function () { document.getElementById('keys').classList.remove('hidden'); fit.fit(); sendResize(); };
+
   setTimeout(function () { term.focus(); }, 400);
 })();
 </script>
