@@ -79,6 +79,14 @@ object NotificationCenter {
         }
         val detail = buildString {
             append(body)
+            if (event.filesChanged > 0 || event.diffStat.isNotBlank()) {
+                append("\n")
+                append("${event.filesChanged} files, +${event.insertions} -${event.deletions}")
+                if (event.diffStat.isNotBlank()) {
+                    append("\n")
+                    append(event.diffStat)
+                }
+            }
             if (event.command.isNotBlank()) {
                 append("\n\n$ ")
                 append(event.command)

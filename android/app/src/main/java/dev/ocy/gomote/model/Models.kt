@@ -90,5 +90,9 @@ data class AgentEvent(
     val tool: String = "",
     val command: String = "",
     val ref: String = "",
+    @SerialName("files_changed") val filesChanged: Int = 0,
+    val insertions: Int = 0,
+    val deletions: Int = 0,
+    @SerialName("diff_stat") val diffStat: String = "",
     @SerialName("created_at") val createdAt: String = "",
 )

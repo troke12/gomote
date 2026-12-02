@@ -11,6 +11,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
@@ -111,6 +112,16 @@ class AgentApi(private val device: Device, private val bearerToken: String) {
 
     fun search(query: String): String =
         exec(newRequest("/api/search", query = mapOf("q" to query)))
+
+    fun sessionDiff(ptyId: String): String =
+        exec(newRequest("/api/sessions/$ptyId/diff"))
+
+    fun uploadImage(ptyId: String, bytes: ByteArray, filename: String, mime: String): String {
+        val body = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
+            .addFormDataPart("file", filename, bytes.toRequestBody(mime.toMediaType()))
+            .build()
+        return exec(newRequest("/api/sessions/$ptyId/upload", "POST", body))
+    }
 
     /** Answers a permission event. Throws ApiException(409) when stale. */
     fun approve(ptyId: String, eventId: String, allow: Boolean) {

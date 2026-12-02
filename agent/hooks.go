@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"encoding/json"
 	"io"
 	"log"
@@ -24,6 +25,7 @@ type hookPayload struct {
 
 // hookLimit drops duplicate "finished" events for the same session.
 var hookLimit = newPostLimit()
+var notifyPol = newNotifyPolicy()
 
 // handleHook accepts a hook event from the loopback listener. It always
 // answers 204: a hook must never be able to break Claude.
@@ -52,7 +54,30 @@ func handleHook(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if ok {
+				if ev.Kind == evFinished {
+					if summary, ok := gitDiffSummary(ev.Cwd, 2*time.Second); ok && summary != nil && (summary.FilesChanged > 0 || summary.Stat != "") {
+						ev.FilesChanged = summary.FilesChanged
+						ev.Insertions = summary.Insertions
+						ev.Deletions = summary.Deletions
+						ev.DiffStat = summary.Stat
+						ev.Body = fmt.Sprintf("Claude finished — %d files, +%d -%d", summary.FilesChanged, summary.Insertions, summary.Deletions)
+					}
+					key := p.SessionID
+					if key == "" {
+						key = ev.PtyID
+					}
+					if allowed, folded := notifyPol.allowFinished(key, time.Now()); !allowed {
+						ok = false
+					} else if folded > 0 {
+						eventHub.Publish(Event{Kind: "summary", Title: "GoMote", Body: fmt.Sprintf("%d finished notifications were folded", folded), CreatedAt: time.Now().UTC()})
+					}
+				}
+			}
+			if ok {
 				published := eventHub.Publish(ev)
+				if manager != nil {
+					manager.noteHookForSession(published.PtyID, published.CreatedAt)
+				}
 				// The session state mirrors what Claude is doing: a
 				// permission or question means it waits for the user.
 				manager.MarkEvent(published.PtyID, published.Kind, published.Body, published.CreatedAt)
