@@ -127,6 +127,23 @@
     fit.fit(); sendResize();
   });
   window.GoMoteShowKeys = function () { document.getElementById('keys').classList.remove('hidden'); fit.fit(); sendResize(); };
+  window.GoMoteCopyLast = function (n) {
+    try {
+      var buf = term.buffer.active;
+      var start = Math.max(0, buf.length - (n || 200));
+      var lines = [];
+      for (var i = start; i < buf.length; i++) {
+        var line = buf.getLine(i);
+        if (line) lines.push(line.translateToString(true));
+      }
+      var text = lines.join('\n');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text);
+      } else if (window.GoMote && window.GoMote.onCopy) {
+        window.GoMote.onCopy(text);
+      }
+    } catch (e) {}
+  };
 
   setTimeout(function () { term.focus(); }, 400);
 })();
