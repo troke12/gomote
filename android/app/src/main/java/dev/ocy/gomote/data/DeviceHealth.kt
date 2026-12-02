@@ -1,7 +1,6 @@
 package dev.ocy.gomote.data
 
 import android.os.SystemClock
-import dev.ocy.gomote.BuildConfig
 import java.io.IOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
@@ -15,15 +14,16 @@ sealed class DeviceHealth {
         val deviceName: String,
         val version: String,
         val latencyMs: Long,
+        val clientVersion: String = "0.0.0",
     ) : DeviceHealth() {
-        val updateAvailable: Boolean = isVersionNewer(BuildConfig.VERSION_NAME, version)
+        val updateAvailable: Boolean = isVersionNewer(clientVersion, version)
     }
 
     data class Offline(val reason: String, val tokenRejected: Boolean = false) : DeviceHealth()
     data object Checking : DeviceHealth()
 }
 
-fun checkDeviceHealth(api: AgentApi): DeviceHealth {
+fun checkDeviceHealth(api: AgentApi, clientVersion: String = "0.0.0"): DeviceHealth {
     val start = SystemClock.elapsedRealtime()
     return try {
         val info = api.info()
@@ -31,6 +31,7 @@ fun checkDeviceHealth(api: AgentApi): DeviceHealth {
             deviceName = info.deviceName,
             version = info.version,
             latencyMs = SystemClock.elapsedRealtime() - start,
+            clientVersion = clientVersion,
         )
     } catch (e: ApiException) {
         when (e.code) {

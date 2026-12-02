@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import dev.ocy.gomote.MainActivity
 import dev.ocy.gomote.model.AgentEvent
 import dev.ocy.gomote.data.Device
+import dev.ocy.gomote.data.DeviceRepository
 
 /**
  * System notifications for agent events: permission prompts, questions and

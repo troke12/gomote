@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import dev.ocy.gomote.data.Device
 import dev.ocy.gomote.data.DeviceHealth
 import dev.ocy.gomote.data.DeviceRepository
+import dev.ocy.gomote.BuildConfig
 import dev.ocy.gomote.data.checkDeviceHealth
 import dev.ocy.gomote.discovery.DiscoveryClient
 import dev.ocy.gomote.notify.ServiceWatchdog
@@ -66,7 +67,7 @@ fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit) {
         health = health + (id to DeviceHealth.Checking)
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                checkDeviceHealth(DeviceRepository.api(context, id))
+                checkDeviceHealth(DeviceRepository.api(context, id), BuildConfig.VERSION_NAME)
             }
             if (result is DeviceHealth.Online) repo.setLastSeen(id, System.currentTimeMillis())
             health = health + (id to result)

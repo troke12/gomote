@@ -14,7 +14,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import dev.ocy.gomote.BuildConfig
 import dev.ocy.gomote.data.DeviceHealth
 import java.text.DateFormat
 import java.util.Date
@@ -46,7 +45,7 @@ fun DeviceHealthSummary(
                 )
                 if (health.updateAvailable) {
                     Text(
-                        "Agent behind app (${health.version} < ${BuildConfig.VERSION_NAME})",
+                        "Agent behind app (${health.version} < ${health.clientVersion})",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.tertiary,
                     )

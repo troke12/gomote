@@ -29,6 +29,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import dev.ocy.gomote.data.Device
 import dev.ocy.gomote.data.DeviceHealth
 import dev.ocy.gomote.data.DeviceRepository
+import dev.ocy.gomote.BuildConfig
 import dev.ocy.gomote.data.checkDeviceHealth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -59,7 +60,7 @@ fun DeviceListScreen(
             health = health + (d.id to DeviceHealth.Checking)
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
-                    checkDeviceHealth(DeviceRepository.api(context, d.id))
+                    checkDeviceHealth(DeviceRepository.api(context, d.id), BuildConfig.VERSION_NAME)
                 }
                 if (result is DeviceHealth.Online) repo.setLastSeen(d.id, System.currentTimeMillis())
                 health = health + (d.id to result)
