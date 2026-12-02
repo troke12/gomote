@@ -43,7 +43,7 @@ import kotlinx.coroutines.withContext
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun TerminalScreen(deviceId: String, sessionId: String) {
+fun TerminalScreen(deviceId: String, sessionId: String, onShowDiff: () -> Unit = {}) {
     val context = LocalContext.current
     var pageUrl by remember(deviceId, sessionId) { mutableStateOf<String?>(null) }
     var error by remember(deviceId, sessionId) { mutableStateOf<String?>(null) }
@@ -139,6 +139,14 @@ fun TerminalScreen(deviceId: String, sessionId: String) {
                         )
                         if (event.body.isNotBlank()) {
                             Text(event.body, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (event.kind == "finished" && (event.filesChanged > 0 || event.diffStat.isNotBlank())) {
+                            Text(
+                                "View diff",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.clickable { onShowDiff() },
+                            )
                         }
                         Text(
                             "Tap to dismiss",

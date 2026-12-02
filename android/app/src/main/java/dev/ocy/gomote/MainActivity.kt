@@ -16,6 +16,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import dev.ocy.gomote.ui.DeviceListScreen
+import dev.ocy.gomote.ui.DiffScreen
 import dev.ocy.gomote.ui.InboxScreen
 import dev.ocy.gomote.ui.PairScreen
 import dev.ocy.gomote.ui.ProjectListScreen
@@ -94,9 +95,19 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 composable("terminal/{deviceId}/{sessionId}") { entry ->
+                    val deviceId = entry.arguments?.getString("deviceId").orEmpty()
+                    val sessionId = entry.arguments?.getString("sessionId").orEmpty()
                     TerminalScreen(
+                        deviceId = deviceId,
+                        sessionId = sessionId,
+                        onShowDiff = { nav.navigate("diff/$deviceId/$sessionId") },
+                    )
+                }
+                composable("diff/{deviceId}/{sessionId}") { entry ->
+                    DiffScreen(
                         deviceId = entry.arguments?.getString("deviceId").orEmpty(),
-                        sessionId = entry.arguments?.getString("sessionId").orEmpty(),
+                        ptyId = entry.arguments?.getString("sessionId").orEmpty(),
+                        onBack = { nav.popBackStack() },
                     )
                 }
                 composable("settings") {

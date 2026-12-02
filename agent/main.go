@@ -75,6 +75,8 @@ func runServer() {
 	api.HandleFunc("POST /api/projects/sessions/alias", handleSessionAlias)
 	api.HandleFunc("POST /api/projects/sessions/archive", handleArchiveSession)
 	api.HandleFunc("GET /api/search", handleSearch)
+	api.HandleFunc("GET /api/sessions/{id}/diff", handleSessionDiff)
+	api.HandleFunc("POST /api/sessions/{id}/upload", handleSessionUpload)
 	api.HandleFunc("GET /api/events", handleEvents)
 	api.HandleFunc("GET /api/inbox", handleInbox)
 	api.HandleFunc("POST /api/ws-ticket", handleWsTicket)
@@ -92,6 +94,8 @@ func runServer() {
 	// WebSockets do their own auth: bearer header OR single-use ticket.
 	root.HandleFunc("GET /ws/sessions/{id}", handleWebSocket)
 	root.HandleFunc("GET /ws/events", handleEventSocket)
+	root.HandleFunc("GET /app", handleWebApp)
+	root.HandleFunc("GET /app/", handleWebApp)
 	// The only unauthenticated route: a single-use pairing code is the
 	// credential. See handlePairRedeem.
 	root.HandleFunc("POST /api/pair", handlePairRedeem)

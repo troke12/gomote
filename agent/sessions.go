@@ -49,6 +49,7 @@ type Session struct {
 	lastBody     string
 	waitingSince time.Time
 	waitingKind  string
+	lastHookAt   time.Time
 }
 
 // Session states shown in the app.
@@ -178,6 +179,13 @@ func (m *SessionManager) Attach(claudeID string) *Session {
 	return s
 }
 
+// Find returns a live PTY by its PTY id.
+func (m *SessionManager) Find(id string) *Session {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.sessions[id]
+}
+
 // spawn is the shared PTY launcher.
 func (m *SessionManager) spawn(cwd, profile string, args []string, claudeID string) (*Session, error) {
 	m.mu.Lock()
@@ -266,8 +274,8 @@ func (m *SessionManager) spawn(cwd, profile string, args []string, claudeID stri
 // pushIdle tells subscribers the session went quiet.
 func (m *SessionManager) pushIdle(s *Session) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if cur, ok := m.sessions[s.ID]; !ok || cur != s {
+		m.mu.Unlock()
 		return
 	}
 	for _, ch := range s.subs {
@@ -276,6 +284,8 @@ func (m *SessionManager) pushIdle(s *Session) {
 		default:
 		}
 	}
+	m.mu.Unlock()
+	m.checkHeuristicWaiting(s.ID)
 }
 
 // broadcast appends to the scrollback and fans out to subscribers.
@@ -391,7 +401,7 @@ func (m *SessionManager) MarkEvent(ptyID, kind, body string, at time.Time) {
 	s.lastEvent = kind
 	s.lastBody = body
 	switch kind {
-	case evPermission, evQuestion:
+	case evPermission, evQuestion, evWaiting:
 		if s.waitingSince.IsZero() {
 			s.waitingSince = at
 		}

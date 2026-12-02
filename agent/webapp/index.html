@@ -1,0 +1,134 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GoMote</title>
+  <link rel="stylesheet" href="/app/xterm.css">
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; background:#111; color:#eee; }
+    header { padding: 12px 16px; border-bottom: 1px solid #333; display:flex; gap:12px; align-items:center; }
+    main { padding: 16px; display:grid; gap:16px; grid-template-columns: 320px 1fr; min-height: calc(100vh - 58px); }
+    .panel { background:#181818; border:1px solid #333; border-radius:8px; padding:12px; }
+    input, button, select { font: inherit; padding: 8px; border-radius: 6px; border:1px solid #444; background:#222; color:#eee; }
+    button { cursor:pointer; }
+    ul { list-style:none; padding:0; margin:8px 0 0; }
+    li { padding:8px; border-radius:6px; cursor:pointer; }
+    li:hover { background:#222; }
+    #terminal { height: calc(100vh - 140px); min-height: 360px; background:#000; }
+    .muted { color:#aaa; font-size: 13px; }
+    .error { color:#ff8a8a; }
+    @media (max-width: 900px) { main { grid-template-columns: 1fr; } #terminal { height: 50vh; } }
+  </style>
+</head>
+<body>
+<header>
+  <strong>GoMote</strong>
+  <span id="status" class="muted">Enter token to connect.</span>
+</header>
+<main>
+  <div class="panel">
+    <label>Bearer token<br><input id="token" type="password" style="width:100%"></label>
+    <div style="margin-top:8px; display:flex; gap:8px;">
+      <button id="save">Save token</button>
+      <button id="load">Load projects</button>
+    </div>
+    <p class="muted">Token is stored in localStorage on this browser.</p>
+    <div id="error" class="error"></div>
+    <h3>Projects</h3>
+    <ul id="projects"></ul>
+    <h3>Sessions</h3>
+    <ul id="sessions"></ul>
+  </div>
+  <div class="panel">
+    <div class="muted" id="termTitle">No session open</div>
+    <div id="terminal"></div>
+  </div>
+</main>
+<script src="/app/xterm.js"></script>
+<script src="/app/addon-fit.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let token = localStorage.getItem('gomote_token') || '';
+$('token').value = token;
+let selectedProject = null;
+let socket = null;
+let term = null;
+let fit = null;
+
+function setStatus(msg, err=false){ $('status').textContent = msg; $('status').className = err ? 'error' : 'muted'; $('error').textContent = err ? msg : ''; }
+async function api(path, opts={}) {
+  const res = await fetch(path, { ...opts, headers: { 'Authorization': 'Bearer ' + token, ...(opts.headers||{}) }});
+  if (!res.ok) throw new Error(await res.text() || ('HTTP '+res.status));
+  const ct = res.headers.get('content-type') || '';
+  return ct.includes('application/json') ? res.json() : res.text();
+}
+
+async function loadProjects() {
+  token = $('token').value.trim();
+  if (!token) return setStatus('Token required', true);
+  localStorage.setItem('gomote_token', token);
+  setStatus('Loading projects...');
+  try {
+    const projects = await api('/api/projects');
+    $('projects').innerHTML = '';
+    projects.forEach(p => {
+      const li = document.createElement('li');
+      li.textContent = `${p.name} (${p.session_count})`;
+      li.onclick = () => loadSessions(p.path);
+      $('projects').appendChild(li);
+    });
+    setStatus(`Loaded ${projects.length} projects`);
+  } catch (e) { setStatus(e.message, true); }
+}
+
+async function loadSessions(path) {
+  selectedProject = path;
+  setStatus('Loading sessions...');
+  try {
+    const sessions = await api('/api/projects/sessions?path=' + encodeURIComponent(path));
+    $('sessions').innerHTML = '';
+    sessions.forEach(s => {
+      const li = document.createElement('li');
+      li.textContent = `${s.title || s.id.slice(0,8)} ${s.running ? '[running]' : ''}`;
+      li.onclick = () => openSession(s);
+      $('sessions').appendChild(li);
+    });
+    setStatus(`Loaded ${sessions.length} sessions`);
+  } catch (e) { setStatus(e.message, true); }
+}
+
+async function openSession(s) {
+  try {
+    setStatus('Opening session...');
+    const resumed = await api('/api/sessions/resume', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({claude_id:s.id, cwd:s.project})});
+    const ticketResp = await api('/api/ws-ticket', {method:'POST'});
+    openTerminal(resumed.id, ticketResp.ticket, s.title || s.id);
+  } catch (e) { setStatus(e.message, true); }
+}
+
+function openTerminal(sessionId, ticket, title) {
+  if (socket) { try { socket.close(); } catch {} }
+  $('terminal').innerHTML = '';
+  term = new Terminal({cursorBlink:true, fontSize:13, fontFamily:'monospace', scrollback:5000, theme:{background:'#000'}});
+  fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open($('terminal'));
+  fit.fit();
+  $('termTitle').textContent = title;
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  socket = new WebSocket(`${proto}://${location.host}/ws/sessions/${encodeURIComponent(sessionId)}?ticket=${encodeURIComponent(ticket)}`);
+  socket.onopen = () => { fit.fit(); socket.send('GOMOTE_RESIZE ' + term.cols + ':' + term.rows); term.focus(); setStatus('Connected'); };
+  socket.onmessage = (ev) => { const d = String(ev.data); if (d === 'GOMOTE_RESET') { term.reset(); return; } if (d.startsWith('GOMOTE_')) return; term.write(d); };
+  socket.onclose = () => setStatus('Terminal disconnected', true);
+  term.onData(d => { if (socket.readyState === 1) socket.send(d); });
+  term.onResize(({cols,rows}) => { if (socket.readyState === 1) socket.send(`GOMOTE_RESIZE ${cols}:${rows}`); });
+  window.onresize = () => fit.fit();
+}
+
+$('save').onclick = () => { token = $('token').value.trim(); localStorage.setItem('gomote_token', token); setStatus('Token saved'); };
+$('load').onclick = loadProjects;
+if (token) loadProjects();
+</script>
+</body>
+</html>

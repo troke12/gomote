@@ -11,20 +11,24 @@ import (
 // permission, asks something, finished, or a PTY exited. Events are
 // delivered over /ws/events and replayed by seq after a reconnect.
 type Event struct {
-	Seq       uint64     `json:"seq"`
-	ID        string     `json:"id"`
-	Kind      string     `json:"kind"`
-	Device    string     `json:"device"`
-	ClaudeID  string     `json:"claude_id,omitempty"`
-	PtyID     string     `json:"pty_id,omitempty"`
-	Cwd       string     `json:"cwd,omitempty"`
-	Title     string     `json:"title,omitempty"`
-	Body      string     `json:"body,omitempty"`
-	Tool      string     `json:"tool,omitempty"`
-	Command   string     `json:"command,omitempty"`
-	Ref       string     `json:"ref,omitempty"` // resolved → original event id
-	CreatedAt time.Time  `json:"created_at"`
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Seq          uint64     `json:"seq"`
+	ID           string     `json:"id"`
+	Kind         string     `json:"kind"`
+	Device       string     `json:"device"`
+	ClaudeID     string     `json:"claude_id,omitempty"`
+	PtyID        string     `json:"pty_id,omitempty"`
+	Cwd          string     `json:"cwd,omitempty"`
+	Title        string     `json:"title,omitempty"`
+	Body         string     `json:"body,omitempty"`
+	Tool         string     `json:"tool,omitempty"`
+	Command      string     `json:"command,omitempty"`
+	Ref          string     `json:"ref,omitempty"` // resolved → original event id
+	FilesChanged int        `json:"files_changed,omitempty"`
+	Insertions   int        `json:"insertions,omitempty"`
+	Deletions    int        `json:"deletions,omitempty"`
+	DiffStat     string     `json:"diff_stat,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
 }
 
 // Event kinds.
@@ -35,7 +39,8 @@ const (
 	evExited     = "exited"
 	evError      = "error"
 	evResolved   = "resolved"
-	evState      = "state" // non-notifying: live session state changed
+	evState      = "state"   // non-notifying: live session state changed
+	evWaiting    = "waiting" // heuristic fallback when hooks are absent
 )
 
 const (
